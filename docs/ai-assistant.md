@@ -37,7 +37,9 @@ pnpm typecheck
 pnpm lint
 ```
 
-没有配置 DeepSeek 密钥或上游暂时不可用时，接口会返回基于站内标签的保守兜底推荐，页面不会暴露密钥或上游错误详情。
+没有完整匹配、需要补充条件或触发安全规则时，先在站内处理，不请求模型。缺密钥、上游失败、空回答、推荐越界时，改用菜库并在页面区分提示。日志仅包含固定失败类别或上游 HTTP 状态码，不记用户问题、模型原文和密钥。诊断页仅在收到有效非空回答后显示连接正常。
+
+接口地址支持 HTTPS 根地址和完整的 `/chat/completions` 地址。仅对官方站点，将已停用的 `deepseek-chat` 和 `deepseek-reasoner` 别名解析为 `deepseek-flash`，自定义代理保留原配置。参考 [DeepSeek 更新记录](https://api-docs.deepseek.com/updates/) 和 [模型列表](https://api-docs.deepseek.com/quick_start/pricing/)。
 
 ## 维护原则
 

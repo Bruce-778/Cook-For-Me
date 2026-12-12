@@ -1,16 +1,27 @@
 import { z } from "zod";
 
-const excludedSlugs = z.array(z.string().regex(/^[a-z0-9-]{1,90}$/)).max(256).optional();
+const excludedSlugs = z
+  .array(z.string().regex(/^[a-z0-9-]{1,90}$/))
+  .max(256)
+  .optional();
 
 export const aiChatRequestSchema = z.object({
   message: z.string().trim().min(2, "请再多告诉我一点").max(800, "一次最多输入 800 个字"),
   // Local identifiers only. Never include them as extra model instructions.
-  previousSlugs: z.array(z.string().regex(/^[a-z0-9-]{1,90}$/)).max(9).optional(),
+  previousSlugs: z
+    .array(z.string().regex(/^[a-z0-9-]{1,90}$/))
+    .max(9)
+    .optional(),
   excludedSlugs,
-  history: z.array(z.object({
-    role: z.enum(["user", "assistant"]),
-    content: z.string().trim().min(1).max(1200),
-  })).max(6).default([]),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().trim().min(1).max(1200),
+      }),
+    )
+    .max(6)
+    .default([]),
 });
 
 export const aiRecommendationSchema = z.object({
@@ -32,6 +43,7 @@ export const aiAdviceSchema = z.object({
   servings: z.number().int().min(1).max(8).optional(),
   nextMinutes: z.number().positive().optional(),
   exhausted: z.boolean().optional(),
+  modelUnavailable: z.boolean().optional(),
   excludedSlugs,
   urgency: z.enum(["normal", "medical-caution", "emergency"]).default("normal"),
 });

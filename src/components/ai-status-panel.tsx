@@ -42,6 +42,7 @@ function ConfigRow({
 function ProbeState({ status }: { status: AiRuntimeStatus }) {
   const probe = status.deepseek.probe;
   if (!status.deepseek.configured) return <span className="text-destructive">缺少服务端密钥</span>;
+  if (!status.deepseek.endpoint) return <span className="text-destructive">检查 HTTPS 接口地址</span>;
   if (!probe.attempted) return <span className="text-muted-foreground">尚未测试</span>;
   if (probe.ok)
     return (
@@ -51,6 +52,7 @@ function ProbeState({ status }: { status: AiRuntimeStatus }) {
       </span>
     );
   const labels: Record<string, string> = {
+    empty_content: "连接成功，但没有收到有效回答",
     missing_api_key: "未配置密钥",
     insufficient_balance: "模型服务余额不足",
     invalid_key_or_forbidden: "密钥无效或无权限",

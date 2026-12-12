@@ -265,7 +265,9 @@ export function AiFoodAssistant({ recipeIndex, draft }: { recipeIndex: RecipeInd
                   ? "DeepSeek · 站内选菜"
                   : answer.source === "safety"
                     ? "紧急提示"
-                    : "站内条件筛选 · 未采用模型回答"}
+                    : answer.modelUnavailable
+                      ? "这次没用上 AI，已按菜库筛选"
+                      : "站内条件筛选 · 未调用 AI"}
               </p>
               <h2 className="text-xl font-black">{answer.title}</h2>
               <p className="mt-1 text-sm leading-6">{answer.summary}</p>

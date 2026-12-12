@@ -1,4 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { deepSeekConfig } from "./provider";
+import { readJson } from "../read-json";
 import type { NextRequest } from "next/server";
 
 export type AiProbeResult = {
@@ -52,12 +54,14 @@ function classifyProbeFailure(status: number | null, error: unknown) {
   return "network_error";
 }
 
-async function probeDeepSeek(baseUrl: string, model: string, apiKey: string | undefined): Promise<AiProbeResult> {
-  if (!apiKey) return { attempted: false, ok: false, httpStatus: null, latencyMs: null, errorCode: "missing_api_key" };
+async function probeDeepSeek(endpoint: string, model: string, apiKey: string | undefined): Promise<AiProbeResult> {
+  if (!apiKey)
+    return { attempted: false, ok: false, httpStatus: null, latencyMs: null, errorCode: "missing_api_key" };
+  if (!endpoint) return { attempted: false, ok: false, httpStatus: null, latencyMs: null, errorCode: "invalid_url" };
   const startedAt = performance.now();
   let response: Response | null = null;
   try {
-    response = await fetch(`${baseUrl}/chat/completions`, {
+    response = await fetch(endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -68,14 +72,20 @@ async function probeDeepSeek(baseUrl: string, model: string, apiKey: string | un
         temperature: 0,
       }),
       signal: AbortSignal.timeout(12_000),
-      cache: "no-store", redirect: "error",
+      cache: "no-store",
+      redirect: "error",
     });
+    const payload = response.ok ? await readJson(response, 100_000) : null;
+    const content = payload?.ok
+      ? (payload.value as { choices?: { message?: { content?: unknown } }[] } | null)?.choices?.[0]?.message?.content
+      : null;
+    const ok = typeof content === "string" && content.trim().length > 0;
     return {
       attempted: true,
-      ok: response.ok,
+      ok,
       httpStatus: response.status,
       latencyMs: Math.round(performance.now() - startedAt),
-      errorCode: response.ok ? null : classifyProbeFailure(response.status, null),
+      errorCode: ok ? null : response.ok ? "empty_content" : classifyProbeFailure(response.status, null),
     };
   } catch (error) {
     return {
@@ -105,9 +115,7 @@ export function isDiagnosticsRequestAuthorized(request: NextRequest) {
 }
 
 export async function collectAiRuntimeStatus(probe = false): Promise<AiRuntimeStatus> {
-  const baseUrl = (process.env.DEEPSEEK_API_BASE_URL || "https://api.deepseek.com").trim().replace(/\/+$/, "");
-  const model = process.env.DEEPSEEK_MODEL?.trim() || "deepseek-flash";
-  const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
+  const { apiKey, endpoint, model, baseUrl } = deepSeekConfig();
   return {
     generatedAt: new Date().toISOString(),
     environment: process.env.NODE_ENV || "development",
@@ -116,11 +124,13 @@ export async function collectAiRuntimeStatus(probe = false): Promise<AiRuntimeSt
     deepseek: {
       configured: configured(apiKey),
       baseUrl,
-      endpoint: `${baseUrl}/chat/completions`,
+      endpoint,
       model,
       keyLength: apiKey?.length || 0,
       keyFingerprint: secretFingerprint(apiKey),
-      probe: probe ? await probeDeepSeek(baseUrl, model, apiKey) : { attempted: false, ok: false, httpStatus: null, latencyMs: null, errorCode: null },
+      probe: probe
+        ? await probeDeepSeek(endpoint, model, apiKey)
+        : { attempted: false, ok: false, httpStatus: null, latencyMs: null, errorCode: null },
     },
     supabase: {
       urlConfigured: configured(process.env.NEXT_PUBLIC_SUPABASE_URL),

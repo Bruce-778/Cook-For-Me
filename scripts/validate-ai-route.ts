@@ -3,6 +3,7 @@ import { NextRequest } from "next/server";
 import { POST } from "../src/app/api/ai/advice/route";
 import { GET as diagnostics } from "../src/app/api/ai/status/route";
 import { aiAdviceSchema } from "../src/lib/ai/types";
+import { deepSeekConfig } from "../src/lib/ai/provider";
 import { readJson } from "../src/lib/read-json";
 
 // Exercise the actual route, with no network, private .env file, or provider credits.
@@ -12,7 +13,12 @@ async function main() {
   const messages: string[] = [];
   const secret = "test-only-do-not-echo";
   process.env.DEEPSEEK_API_KEY = secret;
-  process.env.DEEPSEEK_API_BASE_URL = "https://provider.invalid";
+  process.env.DEEPSEEK_MODEL = "deepseek-chat";
+  process.env.DEEPSEEK_API_BASE_URL = '"https://api.deepseek.com/v1/chat/completions/"';
+  assert.equal(deepSeekConfig().model, "deepseek-flash");
+  assert.equal(deepSeekConfig().endpoint, "https://api.deepseek.com/v1/chat/completions");
+  process.env.DEEPSEEK_API_BASE_URL = "https://provider.invalid/chat/completions/";
+  assert.equal(deepSeekConfig().model, "deepseek-chat");
   process.env.AI_DIAGNOSTICS_TOKEN = "test-token";
   const slug = "tomato-scrambled-eggs";
   const question = { message: "两人，番茄鸡蛋，15分钟内做什么？" };
@@ -97,6 +103,7 @@ async function main() {
     for (const reply of [
       () => Response.json({ choices: [{ message: { content: JSON.stringify(disallowed) } }] }),
       () => Response.json({ choices: [{ message: { content: "{}" } }] }),
+      () => Response.json({ choices: [{ message: { content: "   " } }] }),
       () => new Response("not-json"),
       () => new Response("x".repeat(100001)),
       () => new Response(secret, { status: 503 }),
@@ -107,14 +114,32 @@ async function main() {
       next = reply;
       const result = await request(question);
       assert.equal(result?.source, "catalog");
+      assert.equal(result.modelUnavailable, true);
       assert.deepEqual(
         result.recommendations.map((r) => r.slug),
         [slug],
       );
     }
-    console.error = log;
-    assert.ok(messages.length >= 2 && !messages.join("").includes(secret));
-    assert.equal(calls, 7);
+    assert.equal(calls, 8);
+    assert.deepEqual(
+      messages.map((m) => m.replace("AI fallback: ", "")),
+      ["unlisted_dish", "no_selection", "empty_content", "malformed", "oversize", "upstream_503", "timeout"],
+    );
+    const probe = () =>
+      diagnostics(
+        new NextRequest("https://site.invalid/api/ai/status?probe=1", {
+          headers: { "x-ai-diagnostics-token": "test-token" },
+        }),
+      ).then((res) => res.json());
+    next = () => Response.json({ choices: [{ message: { content: " " } }] });
+    assert.equal((await probe()).deepseek.probe.errorCode, "empty_content");
+    next = () => Response.json({ choices: [{ message: { content: "OK" } }] });
+    assert.equal((await probe()).deepseek.probe.ok, true);
+    process.env.DEEPSEEK_API_BASE_URL = "https://provider.invalid?key=" + secret;
+    assert.equal((await probe()).deepseek.endpoint, "");
+    assert.equal((await request(question))?.modelUnavailable, true);
+    assert.equal(calls, 10);
+    assert.ok(!messages.join("").includes(secret) && !messages.join("").includes("番茄"));
     delete process.env.DEEPSEEK_API_KEY;
     for (let i = 0; i < 8; i++)
       assert.equal(
@@ -122,7 +147,7 @@ async function main() {
         "番茄 400g · 鸡蛋 3个",
       );
     await request(question, 429, "one-client");
-    assert.equal(calls, 7);
+    assert.equal(calls, 10);
     // UTF-8 characters split across stream chunks must still count by byte.
     const bytes = new TextEncoder().encode(JSON.stringify({ text: "番茄" }));
     const stream = () =>
