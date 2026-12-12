@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Check, ChevronDown, Copy, Dices, LoaderCircle, RefreshCw, ShoppingBasket } from "lucide-react";
+import { Check, ChevronDown, Dices, LoaderCircle, RefreshCw, ShoppingBasket } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDietSettings } from "@/lib/use-diet-settings";
 import { DIETARY_OPTIONS } from "@/lib/diet-options";
@@ -10,6 +10,7 @@ import { formatAmount } from "@/lib/step-ingredients";
 import type { BlindBoxInput, MenuResult } from "@/lib/blindbox";
 import type { RecipePreview } from "@/lib/recipe-search";
 import type { Ingredient } from "@/lib/recipes";
+import { ChecklistCopy } from "./checklist-copy";
 import { RecipeCard } from "./recipe-card";
 import { ServingsControl } from "./servings-control";
 import { announce } from "./feedback";
@@ -59,7 +60,6 @@ function MenuWorkspace({ settings, input }: { settings: string; input: BlindBoxI
   const [checked, setChecked] = useState<string[]>([]);
   const [busy, setBusy] = useState<number | null>(saved ? -2 : null);
   const [error, setError] = useState("");
-  const [manualCopy, setManualCopy] = useState("");
   const results = useRef<HTMLElement>(null);
   const pending = useRef<AbortController | null>(null);
 
@@ -91,7 +91,6 @@ function MenuWorkspace({ settings, input }: { settings: string; input: BlindBoxI
 
   function persist(menu: Menu, selected: string[]) {
     setChecked(selected);
-    setManualCopy("");
     const saved: SavedMenu = { settings, checked: selected, slugs: menu.recipes.map((r) => r.slug) };
     if (!writeLocal(storageKey, JSON.stringify(saved))) announce("浏览器未允许保存，刷新后将丢失菜单");
   }
@@ -136,22 +135,6 @@ function MenuWorkspace({ settings, input }: { settings: string; input: BlindBoxI
       if (!controller.signal.aborted) setError("暂时连不上厨房，请稍后重试。");
     } finally {
       if (!controller.signal.aborted) setBusy(null);
-    }
-  }
-
-  async function copy() {
-    if (!result) return;
-    const list = result.shoppingList.filter((i) => !checked.includes(itemKey(i)));
-    const text = [
-      "胡闹厨房 · " + result.servings + " 人份",
-      result.recipes.map((r) => r.title).join("、"),
-      ...list.map((i) => "□ " + i.name + " " + amount(i)),
-    ].join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-      announce("已复制剩余 " + list.length + " 项");
-    } catch {
-      setManualCopy(text);
     }
   }
 
@@ -235,23 +218,16 @@ function MenuWorkspace({ settings, input }: { settings: string; input: BlindBoxI
                   清空勾选
                 </button>
               ) : (
-                <button className="secondary-action" onClick={copy}>
-                  <Copy />
-                  复制待购
-                </button>
+                <ChecklistCopy
+                  heading={"胡闹厨房 · " + result.servings + " 人份\n" + result.recipes.map((r) => r.title).join("、")}
+                  items={result.shoppingList
+                    .filter((i) => !checked.includes(itemKey(i)))
+                    .map((i) => "□ " + i.name + " " + amount(i))}
+                  label="复制待购"
+                  disabled={busy !== null}
+                />
               )}
             </div>
-            {manualCopy && (
-              <label className="mt-4 block text-sm font-bold">
-                长按复制
-                <textarea
-                  readOnly
-                  className="mt-2 min-h-28 w-full rounded-xl border p-3"
-                  onFocus={(e) => e.target.select()}
-                  value={manualCopy}
-                />
-              </label>
-            )}
             <div className="mt-5 grid gap-5 md:grid-cols-3 lg:gap-9">
               {(["主料", "辅料", "调料"] as const).map((group) => {
                 const items = result.shoppingList.filter((i) => i.group === group);

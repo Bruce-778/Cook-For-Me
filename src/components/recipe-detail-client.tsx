@@ -9,7 +9,6 @@ import {
   ChevronDown,
   ClipboardList,
   Clock3,
-  Copy,
   ExternalLink,
   Flame,
   ListOrdered,
@@ -28,6 +27,7 @@ import { FavoriteButton } from "./favorite-button";
 import { LikeButton } from "./like-button";
 import { announce } from "./feedback";
 import { ServingsControl } from "./servings-control";
+import { ChecklistCopy } from "./checklist-copy";
 import { StepNotes } from "./step-notes";
 
 function toolsFor(recipe: Recipe) {
@@ -60,20 +60,9 @@ function IngredientChecklist({ recipe, servings }: { recipe: Recipe; servings: n
   const checked = new Set<string>(JSON.parse(value));
   const ingredients = recipe.ingredients.map((item) => ({ ...item, ...scaledIngredient(recipe, item, servings) }));
   const count = ingredients.filter((i) => checked.has(i.name)).length;
-  const [copyText, setCopyText] = useState("");
+  const remaining = ingredients.filter((i) => !checked.has(i.name)).map((i) => i.name + " " + i.listLabel);
   function update(next: string[]) {
     if (!writeStringList(key, next)) announce("本机存储不可用，勾选仅在当前页面保留");
-    setCopyText("");
-  }
-  async function copy() {
-    const list = ingredients.filter((i) => !checked.has(i.name)).map((i) => i.name + " " + i.listLabel);
-    const text = [recipe.title + " · " + servings + " 人份 · 还需准备", ...list].join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-      announce("已复制 " + list.length + " 项待备食材");
-    } catch {
-      setCopyText(text);
-    }
   }
   return (
     <>
@@ -122,12 +111,13 @@ function IngredientChecklist({ recipe, servings }: { recipe: Recipe; servings: n
           </fieldset>
         );
       })}
-      <div className="mt-3 flex items-center gap-3 border-t pt-4">
-        {count < ingredients.length && (
-          <button type="button" className="secondary-action flex-1 px-3" onClick={copy}>
-            <Copy />
-            复制待备清单
-          </button>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
+        {remaining.length > 0 && (
+          <ChecklistCopy
+            heading={recipe.title + " · " + servings + " 人份 · 还需准备"}
+            items={remaining}
+            label="复制待备清单"
+          />
         )}
         {count > 0 && (
           <button type="button" className="text-link" onClick={() => update([])}>
@@ -135,17 +125,6 @@ function IngredientChecklist({ recipe, servings }: { recipe: Recipe; servings: n
           </button>
         )}
       </div>
-      {copyText && (
-        <label className="mt-3 block text-sm">
-          长按复制清单
-          <textarea
-            readOnly
-            className="mt-2 w-full rounded-xl border p-3"
-            onFocus={(e) => e.target.select()}
-            value={copyText}
-          />
-        </label>
-      )}
     </>
   );
 }

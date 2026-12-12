@@ -109,6 +109,7 @@ async function main() {
         assert.deepEqual(detail.steps, JSON.parse(JSON.stringify(recipe.steps)));
         const html = await (await request(`/recipes/${recipe.slug}`)).text();
         assert.ok(html.includes(recipe.title), `${recipe.slug} 标题必须渲染`);
+        assert.ok(html.includes("复制待备清单") && html.includes("预览清单文本"), recipe.slug + " 必须能查看待备清单");
         assert.ok(
           html.includes('href="' + recipe.bilibiliSearchUrl.replaceAll("&", "&amp;") + '"'),
           recipe.slug + " 必须显示 B 站同名搜索入口",
