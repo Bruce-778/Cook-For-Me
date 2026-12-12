@@ -1,30 +1,32 @@
 import type { Metadata } from "next";
-import { Flame, TrendingUp } from "lucide-react";
+import { connection } from "next/server";
+import { Flame } from "lucide-react";
 import { RankingList } from "@/components/ranking-list";
-import { publicRecipes } from "@/lib/recipes";
-import { getLikeCountMap } from "@/lib/likes";
+import { RecipeCard } from "@/components/recipe-card";
+import { publicRecipes, totalMinutes } from "@/lib/recipes";
+import { getCounts, weeklyRanks } from "@/lib/likes";
 
 export const metadata: Metadata = {
-  title: "本周热门排行",
-  description: "查看 Cook for Me 最近 7 天最受欢迎的家常菜谱。",
+  title: "热门排行",
+  description: "看看胡闹厨房最近 7 天大家喜欢的菜。",
 };
 
 export default async function RankingPage() {
-  const counts=await getLikeCountMap();
-  const rankedRecipes=publicRecipes.map(recipe=>{const value=counts.get(recipe.slug);return value?{...recipe,likes:value.totalLikes,weeklyLikes:value.weeklyLikes}:recipe}).filter(recipe=>recipe.weeklyLikes>0).sort((a, b) => b.weeklyLikes - a.weeklyLikes || b.likes - a.likes || a.title.localeCompare(b.title, "zh-CN"));
-
-  return (
-    <div className="page-shell py-8 md:py-12 lg:py-16">
-      <header className="relative overflow-hidden rounded-[30px] bg-[#3a251e] px-6 py-9 text-white soft-shadow md:px-10 md:py-12 lg:px-14">
-        <div className="relative z-10 max-w-2xl">
-          <p className="flex items-center gap-2 text-sm font-bold text-[#f3c75b]"><Flame className="size-4 fill-[#f3c75b]" />最近 7 天的人气味道</p>
-          <h1 className="mt-3 text-4xl font-black tracking-[-0.045em] md:text-5xl lg:text-6xl">本周热门排行</h1>
-          <p className="mt-4 max-w-xl leading-7 text-white/68 md:text-lg">按近 7 天点赞更新，看看大家最近在做什么。</p>
-        </div>
-        <TrendingUp className="absolute -bottom-12 -right-8 size-56 rotate-[-8deg] text-white/[0.07] md:right-8 md:size-72" strokeWidth={1.2} aria-hidden="true" />
-        <span className="absolute right-8 top-6 hidden rotate-12 text-7xl lg:block" aria-hidden="true">🥢</span>
-      </header>
-      <RankingList recipes={rankedRecipes} />
-    </div>
-  );
+  await connection();
+  const { bySlug, available } = await getCounts();
+  const ranked = weeklyRanks(publicRecipes, bySlug);
+  const quick = publicRecipes.filter(r => !r.babyAge && totalMinutes(r) <= 20).slice(0, 4);
+  return <div className="page-shell section-pad">
+    <h1 className="page-title flex items-center gap-2"><Flame className="size-9 text-primary" />热门排行</h1>
+    <p className="mt-2 text-sm leading-6 text-muted-foreground md:text-base">按最近 7 天的点赞人数排序。</p>
+    {ranked.length ? <RankingList recipes={ranked} /> : <>
+      <p className="mt-6 rounded-2xl bg-secondary px-5 py-4 font-bold text-secondary-foreground">
+        {available ? "最近 7 天还没有点赞。" : "暂时没有可用的排行数据，请稍后再来。"}
+      </p>
+      {quick.length > 0 && <section className="mt-9">
+        <h2 className="section-title">先看看 20 分钟快手菜</h2>
+        <div className="recipe-grid mt-5">{quick.map(r => <RecipeCard recipe={r} from="/ranking" key={r.slug} />)}</div>
+      </section>}
+    </>}
+  </div>;
 }

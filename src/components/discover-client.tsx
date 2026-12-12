@@ -1,60 +1,321 @@
 "use client";
-import { Search, SlidersHorizontal, X } from "lucide-react";
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+
+import Link from "next/link";
+import { ArrowRight, ChevronDown, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { easeFilterLabel } from "@/lib/difficulty";
 import { RecipeCard } from "./recipe-card";
-import { audienceCategories, categories, cuisineCategories, type Recipe, totalMinutes } from "@/lib/recipes";
+import {
+  audienceCategories,
+  categories,
+  cuisineCategories,
+  defaultFilters,
+  discoverUrl,
+  parseFilters,
+  searchRecipes,
+  searchTerms,
+  sortLabels,
+  type Filters,
+  type RecipePreview,
+} from "@/lib/recipe-search";
 
-export function DiscoverClient({ recipes, initialQuery, initialCategory = "全部", initialTags = [] }: { recipes: Recipe[]; initialQuery: string; initialCategory?: string; initialTags?: string[] }) {
-  const router = useRouter();
-  const [query, setQuery] = useState(initialQuery);
-  const [category, setCategory] = useState(initialCategory);
-  const [tags, setTags] = useState(initialTags);
-  const [maxTime, setMaxTime] = useState(0);
-  const [sort, setSort] = useState("popular");
-  const [difficulty, setDifficulty] = useState(0);
-  const [spice, setSpice] = useState(-1);
-  const [dietType, setDietType] = useState("");
-  const [babyAge, setBabyAge] = useState(0);
+const batch = 16;
+const timeOptions = [10, 15, 20, 30, 45, 60, 90];
+const spiceLabels = ["不辣", "微辣", "中辣", "很辣"];
+
+export function DiscoverClient({ recipes }: { recipes: RecipePreview[] }) {
+  const params = useSearchParams();
+  const filters = useMemo(() => parseFilters(params), [params]);
+  const { q, category, tags, maxTime, sort, difficulty, spice, dietType, babyAge } = filters;
   const cuisine = tags.find((tag) => cuisineCategories.includes(tag)) ?? "";
-  const filtered = useMemo(
-    () => recipes
-      .filter((recipe) => {
-        const haystack = `${recipe.title}${recipe.aliases.join("")}${recipe.summary}${recipe.category}${recipe.tags.join("")}${recipe.ingredients.map((item) => item.name).join("")}`;
-        return (!query || haystack.includes(query))
-          && (category === "全部" || recipe.category === category)
-          && tags.every((tag) => recipe.tags.includes(tag))
-          && (!maxTime || totalMinutes(recipe) <= maxTime)
-          && (!difficulty || recipe.difficulty <= difficulty)
-          && (spice < 0 || recipe.spiceLevel === spice)
-          && (!dietType || recipe.dietType === dietType)
-          && (!babyAge || (recipe.babyAge && babyAge >= recipe.babyAge.min && babyAge <= recipe.babyAge.max));
-      })
-      .sort((a, b) => sort === "time" ? totalMinutes(a) - totalMinutes(b) : sort === "easy" ? a.difficulty - b.difficulty : sort === "total" ? b.likes - a.likes : b.weeklyLikes - a.weeklyLikes),
-    [recipes, query, category, tags, maxTime, sort, difficulty, spice, dietType, babyAge],
-  );
+  const [open, setOpen] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  // Keep native IME composition and the cursor intact while the URL changes.
+  useEffect(() => {
+    if (input.current && input.current.value !== q) input.current.value = q;
+  }, [q]);
+  const visible = Math.max(batch, Math.min(recipes.length, Number(params.get("show")) || batch));
+  const filtered = useMemo(() => searchRecipes(recipes, filters), [recipes, filters]);
+  const terms = searchTerms(q);
 
-  function sync(nextQuery = query, nextCategory = category, nextTags = tags) {
-    const params = new URLSearchParams();
-    if (nextQuery) params.set("q", nextQuery);
-    if (nextCategory !== "全部") params.set("category", nextCategory);
-    nextTags.forEach((tag) => params.append("tag", tag));
-    router.replace(`/discover${params.size ? `?${params}` : ""}`, { scroll: false });
+  function change(updates: Partial<Filters>) {
+    const next = { ...filters, ...updates };
+    if (!next.tags.includes("宝宝辅食")) next.babyAge = 0;
+    window.history.replaceState(null, "", discoverUrl(next));
   }
-
-  function clear() {
-    setQuery(""); setCategory("全部"); setTags([]); setMaxTime(0); setDifficulty(0); setSpice(-1); setDietType(""); setBabyAge(0);
-    router.replace("/discover", { scroll: false });
+  function toggleTag(tag: string) {
+    change({ tags: tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag] });
   }
-
+  const active = [
+    ...tags.map((tag) => ({ label: tag, remove: () => toggleTag(tag) })),
+    ...(maxTime ? [{ label: maxTime + " 分钟内", remove: () => change({ maxTime: 0 }) }] : []),
+    ...(difficulty && difficulty < 5
+      ? [{ label: easeFilterLabel(difficulty), remove: () => change({ difficulty: 0 }) }]
+      : []),
+    ...(spice >= 0 ? [{ label: spiceLabels[spice], remove: () => change({ spice: -1 }) }] : []),
+    ...(dietType ? [{ label: dietType, remove: () => change({ dietType: "" }) }] : []),
+    ...(babyAge ? [{ label: babyAge + " 月龄", remove: () => change({ babyAge: 0 }) }] : []),
+  ];
+  const canClear = !!(active.length || category !== "全部" || q || sort !== defaultFilters.sort);
+  const alternates = filtered.length
+    ? []
+    : terms.slice(0, 6).flatMap((word) => {
+        const n = searchRecipes(recipes, { ...filters, q: word }).length;
+        return n ? [{ word, n }] : [];
+      });
   return (
-    <div className="page-shell py-8 md:py-12">
-      <div className="max-w-2xl"><p className="text-sm font-bold text-primary">共 {recipes.length} 道家常菜</p><h1 className="mt-2 text-4xl font-black tracking-tight md:text-5xl">发现菜谱</h1><p className="mt-3 leading-7 text-muted-foreground">按菜名、食材、时间或口味筛选，打开菜谱直接开做。</p></div>
-      <div className="mt-8 flex h-14 items-center rounded-[18px] border bg-card px-4 card-shadow"><Search className="size-5 text-muted-foreground" aria-hidden="true" /><input aria-label="搜索菜名或食材" value={query} onChange={(event) => { setQuery(event.target.value); sync(event.target.value); }} placeholder="番茄、西红柿、鸡蛋…" className="h-full min-w-0 flex-1 bg-transparent px-3 outline-none" />{query && <button type="button" onClick={() => { setQuery(""); sync(""); }} className="grid size-10 place-items-center" aria-label="清除搜索"><X className="size-4" aria-hidden="true" /></button>}</div>
-      <div className="hide-scrollbar mt-5 flex gap-2 overflow-x-auto pb-2">{categories.map((item) => <button type="button" key={item} onClick={() => { setCategory(item); sync(query, item); }} aria-pressed={category === item} className={`h-11 shrink-0 rounded-full px-4 text-sm font-bold ${category === item ? "bg-primary text-white" : "border bg-card text-muted-foreground"}`}>{item}</button>)}</div>
-      <div className="mt-3 flex flex-wrap gap-2">{audienceCategories.map((item) => <button type="button" key={item} onClick={() => { const next = tags.includes(item) ? tags.filter((tag) => tag !== item) : [...tags, item]; setTags(next); sync(query, category, next); }} aria-pressed={tags.includes(item)} className={`min-h-11 rounded-full border px-4 text-sm font-bold ${tags.includes(item) ? "border-[#5e8557] bg-[#e9f3e4] text-[#456341]" : "bg-card"}`}>{item}</button>)}</div>
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-y border-border/70 py-4"><div className="flex items-center gap-2 text-sm font-bold"><SlidersHorizontal className="size-4 text-primary" aria-hidden="true" />{filtered.length} 道菜</div><div className="flex flex-wrap gap-2"><select value={cuisine} onChange={(event) => { const next = [...tags.filter((tag) => !cuisineCategories.includes(tag)), ...(event.target.value ? [event.target.value] : [])]; setTags(next); sync(query, category, next); }} className="h-11 rounded-full border bg-card px-3 text-sm font-semibold" aria-label="地方风味"><option value="">不限地方</option>{cuisineCategories.map((item) => <option key={item}>{item}</option>)}</select><select value={maxTime} onChange={(event) => setMaxTime(Number(event.target.value))} className="h-11 rounded-full border bg-card px-3 text-sm font-semibold" aria-label="制作时间"><option value="0">不限时间</option><option value="15">15 分钟内</option><option value="30">30 分钟内</option><option value="60">60 分钟内</option></select><select value={difficulty} onChange={(event) => setDifficulty(Number(event.target.value))} className="h-11 rounded-full border bg-card px-3 text-sm font-semibold" aria-label="制作难度"><option value="0">不限难度</option><option value="1">难度 1</option><option value="2">难度 ≤2</option><option value="3">难度 ≤3</option></select><select value={spice} onChange={(event) => setSpice(Number(event.target.value))} className="h-11 rounded-full border bg-card px-3 text-sm font-semibold" aria-label="辣度"><option value="-1">不限辣度</option><option value="0">不辣</option><option value="1">微辣</option><option value="2">中辣</option><option value="3">很辣</option></select><select value={dietType} onChange={(event) => setDietType(event.target.value)} className="h-11 rounded-full border bg-card px-3 text-sm font-semibold" aria-label="荤素"><option value="">不限荤素</option><option>荤</option><option>半荤素</option><option>素</option></select>{tags.includes("宝宝辅食") && <select value={babyAge} onChange={(event) => setBabyAge(Number(event.target.value))} className="h-11 rounded-full border bg-card px-3 text-sm font-semibold" aria-label="宝宝月龄"><option value="0">选择月龄</option>{Array.from({ length: 19 }, (_, index) => <option key={index + 6} value={index + 6}>{index + 6} 月</option>)}</select>}<select value={sort} onChange={(event) => setSort(event.target.value)} className="h-11 rounded-full border bg-card px-3 text-sm font-semibold" aria-label="排序方式"><option value="popular">近 7 天</option><option value="total">总点赞</option><option value="time">时间最短</option><option value="easy">难度最低</option></select></div></div>
-      {filtered.length ? <div className="mt-6 grid grid-cols-2 gap-3.5 md:grid-cols-3 md:gap-5 lg:grid-cols-4">{filtered.map((recipe) => <RecipeCard key={recipe.slug} recipe={recipe} />)}</div> : <div className="mt-10 rounded-[28px] border border-dashed bg-card px-6 py-16 text-center"><div className="text-5xl" aria-hidden="true">🍽️</div><h2 className="mt-4 text-xl font-black">没有匹配的菜谱</h2><p className="mt-2 text-muted-foreground">试试减少标签或放宽时间。</p><button type="button" onClick={clear} className="mt-5 min-h-11 rounded-full bg-primary px-5 font-bold text-white">清除筛选</button></div>}
+    <div className="page-shell section-pad">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="page-title">发现菜谱</h1>
+        <Link href="/assistant" className="text-link">
+          不知道做什么？问小厨 <ArrowRight />
+        </Link>
+      </header>
+      <div className="mt-6 flex items-center gap-2 sm:gap-3">
+        <div className="flex h-13 min-w-0 flex-1 items-center gap-2 rounded-2xl border bg-white pl-4 focus-within:border-primary focus-within:ring-3 focus-within:ring-primary/10 md:h-15">
+          <Search className="size-5 shrink-0 text-muted-foreground" aria-hidden />
+          <input
+            ref={input}
+            aria-label="搜索菜名或食材"
+            defaultValue={q}
+            maxLength={120}
+            enterKeyHint="search"
+            onChange={(event) => change({ q: event.target.value })}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
+            }}
+            placeholder="菜名或食材，如番茄、鸡蛋"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-[#8e7c71]"
+          />
+          {q && (
+            <button
+              type="button"
+              onClick={() => {
+                change({ q: "" });
+                input.current?.focus();
+              }}
+              className="grid size-11 place-items-center"
+              aria-label="清除搜索"
+            >
+              <X className="size-4" />
+            </button>
+          )}
+        </div>
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="filter-panel"
+          onClick={() => setOpen(!open)}
+          className="inline-flex h-13 items-center gap-1.5 rounded-2xl border bg-white px-3 text-sm font-bold aria-expanded:border-primary aria-expanded:bg-secondary md:h-15 md:px-6"
+        >
+          <SlidersHorizontal className="size-4" /> 筛选{active.length ? " · " + active.length : ""}
+        </button>
+      </div>
+      <div className="scroll-rail mt-4" aria-label="菜品类型">
+        {categories.map((item) => (
+          <button
+            type="button"
+            key={item}
+            onClick={() => change({ category: item })}
+            aria-pressed={category === item}
+            className="filter-chip"
+          >
+            {item}
+          </button>
+        ))}
+      </div>
+      <section
+        hidden={!open}
+        id="filter-panel"
+        aria-label="更多筛选"
+        className="mt-4 rounded-3xl border bg-card p-4 md:p-6"
+      >
+        <div className="flex flex-wrap gap-2">
+          {audienceCategories.map((tag) => (
+            <button
+              type="button"
+              key={tag}
+              onClick={() => toggleTag(tag)}
+              aria-pressed={tags.includes(tag)}
+              className="filter-chip"
+            >
+              {tag}
+            </button>
+          ))}
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+          <label>
+            制作时间
+            <select value={maxTime} onChange={(e) => change({ maxTime: Number(e.target.value) })}>
+              <option value={0}>不限时间</option>
+              {[...new Set([...timeOptions, ...(maxTime ? [maxTime] : [])])].map((n) => (
+                <option key={n} value={n}>
+                  {n} 分钟内
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            易做程度
+            <select
+              value={difficulty === 5 ? 0 : difficulty}
+              onChange={(e) => change({ difficulty: Number(e.target.value) })}
+            >
+              {[0, 1, 2, 3, 4].map((n) => (
+                <option key={n} value={n}>
+                  {easeFilterLabel(n)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            辣度
+            <select value={spice} onChange={(e) => change({ spice: Number(e.target.value) })}>
+              <option value={-1}>不限辣度</option>
+              {spiceLabels.map((s, i) => (
+                <option key={s} value={i}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            荤素
+            <select value={dietType} onChange={(e) => change({ dietType: e.target.value })}>
+              <option value="">不限荤素</option>
+              <option>荤</option>
+              <option>半荤素</option>
+              <option>素</option>
+            </select>
+          </label>
+          <label>
+            地方风味
+            <select
+              value={cuisine}
+              onChange={(e) =>
+                change({
+                  tags: [...tags.filter((t) => !cuisineCategories.includes(t)), ...[e.target.value].filter(Boolean)],
+                })
+              }
+            >
+              <option value="">不限地方</option>
+              {cuisineCategories.map((item) => (
+                <option key={item}>{item}</option>
+              ))}
+            </select>
+          </label>
+          {tags.includes("宝宝辅食") && (
+            <label>
+              宝宝月龄
+              <select value={babyAge} onChange={(e) => change({ babyAge: Number(e.target.value) })}>
+                <option value="0">选择月龄</option>
+                {Array.from({ length: 19 }, (_, i) => (
+                  <option key={i} value={i + 6}>
+                    {i + 6} 月
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <div className="mt-4 flex items-center justify-between">
+          <button type="button" className="text-link" onClick={() => change({ ...defaultFilters, q, category })}>
+            重置筛选
+          </button>
+          <button type="button" className="primary-action" onClick={() => setOpen(false)}>
+            查看 {filtered.length} 道菜
+          </button>
+        </div>
+      </section>
+      {!open && active.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {active.map(({ label, remove }, i) => (
+            <button
+              type="button"
+              className="inline-flex min-h-10 items-center gap-1 rounded-xl bg-accent px-3 text-sm font-semibold text-accent-foreground"
+              key={label + i}
+              onClick={remove}
+              aria-label={"取消筛选：" + label}
+            >
+              {label}
+              <X className="size-3.5" />
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="my-4 flex items-center justify-between gap-2 border-t pt-4">
+        <div className="flex items-center gap-3">
+          <h2 className="font-bold" aria-live="polite">
+            {filtered.length} 道菜
+          </h2>
+          {canClear && (
+            <button type="button" className="text-link" onClick={() => change(defaultFilters)}>
+              清空条件
+            </button>
+          )}
+        </div>
+        <select
+          value={sort}
+          onChange={(e) => change({ sort: e.target.value })}
+          className="h-11 rounded-xl border bg-white px-3 text-sm font-bold"
+          aria-label="排序方式"
+        >
+          {Object.entries(sortLabels).map(([v, label]) => (
+            <option key={v} value={v}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+      {filtered.length ? (
+        <>
+          <div className="recipe-grid">
+            {filtered.slice(0, visible).map((recipe) => (
+              <RecipeCard
+                key={recipe.slug}
+                recipe={recipe}
+                from={params.size ? "/discover?" + params.toString() : "/discover"}
+              />
+            ))}
+          </div>
+          {filtered.length > visible && (
+            <div className="mt-7 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = new URLSearchParams(params);
+                  next.set("show", String(visible + batch));
+                  window.history.replaceState(null, "", "/discover?" + next);
+                }}
+                className="secondary-action"
+              >
+                再看 {Math.min(batch, filtered.length - visible)} 道 <ChevronDown />
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="rounded-3xl border border-dashed bg-card px-5 py-12 text-center">
+          <SearchX className="mx-auto size-10 text-primary" />
+          <h2 className="mt-4 text-xl font-black">暂时没有符合条件的菜</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {alternates.length ? "试试单独搜一种食材，其他条件不变。" : "换个菜名，或调整时间和分类试试。"}
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {alternates.map(({ word, n }) => (
+              <button key={word} className="secondary-action" onClick={() => change({ q: word })}>
+                {word} · {n} 道
+              </button>
+            ))}
+            {!alternates.length && (
+              <button type="button" onClick={() => change(defaultFilters)} className="primary-action">
+                浏览全部菜谱
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

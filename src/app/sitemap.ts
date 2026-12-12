@@ -1,14 +1,7 @@
 import type { MetadataRoute } from "next";
 import { publicRecipes } from "@/lib/recipes";
 
-function siteOrigin() {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  try {
-    return new URL(configured || "http://localhost:3001");
-  } catch {
-    return new URL("http://localhost:3001");
-  }
-}
+import { siteOrigin } from "@/lib/site-origin";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const origin = siteOrigin();
@@ -26,11 +19,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       url: new URL(`/recipes/${recipe.slug}`, origin).toString(),
       changeFrequency: "monthly",
       priority: 0.8,
-    });
-    pages.push({
-      url: new URL(`/cook/${recipe.slug}`, origin).toString(),
-      changeFrequency: "monthly",
-      priority: 0.5,
     });
   }
 

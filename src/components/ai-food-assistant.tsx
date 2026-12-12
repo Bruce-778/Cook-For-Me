@@ -1,52 +1,154 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useState } from "react";
-import { AlertTriangle, ArrowRight, Bot, ChefHat, Clock3, LoaderCircle, RotateCcw, Send, ShieldCheck, Sparkles } from "lucide-react";
-import type { AiAdvice } from "@/lib/ai/types";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  Clock3,
+  CookingPot,
+  Dices,
+  LoaderCircle,
+  RotateCcw,
+  Send,
+  Sparkles,
+  X,
+} from "lucide-react";
+import type { AiAdvice, AiChatRequest } from "@/lib/ai/types";
 
-type RecipeIndexItem = { slug: string; title: string; totalMinutes: number; difficulty: number; featureTags: string[] };
-type HistoryItem = { role: "user" | "assistant"; content: string };
+type RecipeIndexItem = { slug: string; title: string; totalMinutes: number; servings: number };
+
+type Conversation = {
+  draft: string;
+  answer: AiAdvice;
+  history: AiChatRequest["history"];
+  seen: string[];
+};
+
+// Written only by browser event handlers. Keep the tab's last result across
+// client-side navigation, never in URLs, analytics or persistent storage.
+let recent: Conversation | null = null;
+let expiry: number | undefined;
+function remember(value: Conversation | null) {
+  window.clearTimeout(expiry);
+  recent = value;
+  if (value)
+    expiry = window.setTimeout(() => {
+      recent = null;
+    }, 15 * 60_000);
+}
 
 const starters = [
-  "我想减脂，今晚吃什么更合适？",
-  "最近胃口不好，想吃清淡一点",
-  "家里有鸡蛋、番茄和土豆",
-  "下班很累，20 分钟内能做什么？",
-  "两个人吃，不辣，想要一荤一素",
-  "我对海鲜过敏，帮我避开",
+  "鸡蛋和番茄，20 分钟做什么？",
+  "两个人吃，想要清淡一点",
+  "不吃海鲜，鸡肉怎么做？",
+  "一个人下班，15 分钟能吃上什么？",
 ];
 
-export function AiFoodAssistant({ recipeIndex }: { recipeIndex: RecipeIndexItem[] }) {
-  const [message, setMessage] = useState("");
+export function AiFoodAssistant({ recipeIndex, draft }: { recipeIndex: RecipeIndexItem[]; draft: string }) {
+  const [message, setMessage] = useState(draft);
   const [answer, setAnswer] = useState<AiAdvice | null>(null);
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [history, setHistory] = useState<AiChatRequest["history"]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const recipeMap = new Map(recipeIndex.map((recipe) => [recipe.slug, recipe]));
+  const [notice, setNotice] = useState("");
+  const seen = useRef<string[]>([]);
+  const controller = useRef<AbortController | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const output = useRef<HTMLDivElement>(null);
+  const recipeMap = new Map(recipeIndex.map((r) => [r.slug, r]));
+  useEffect(() => {
+    const task = window.setTimeout(() => {
+      if (!recent || (draft && draft !== recent.draft) || controller.current) return;
+      setAnswer(recent.answer);
+      setHistory(recent.history);
+      seen.current = recent.seen;
+      setMessage("");
+    }, 0);
+    return () => {
+      window.clearTimeout(task);
+      controller.current?.abort();
+      controller.current = null;
+    };
+  }, [draft]);
 
   async function ask(question: string) {
     const clean = question.trim();
-    if (clean.length < 2 || loading) return;
+    if (clean.length < 2 || controller.current) return;
+    const pending = new AbortController();
+    controller.current = pending;
+    const timeout = window.setTimeout(() => pending.abort(), 22000);
     setLoading(true);
     setError("");
+    setNotice("");
+    setMessage(clean);
     try {
       const response = await fetch("/api/ai/advice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: clean, history: history.slice(-6) }),
+        body: JSON.stringify({
+          message: clean,
+          history,
+          previousSlugs: seen.current,
+          excludedSlugs: answer?.excludedSlugs,
+        }),
+        signal: pending.signal,
       });
-      const raw = await response.json() as AiAdvice | { error: string };
-      if (!response.ok || ("error" in raw && typeof raw.error === "string")) throw new Error("error" in raw ? raw.error : "暂时没有得到回答");
-      const data = raw as AiAdvice;
+      const data = (await response.json()) as AiAdvice & { error?: string };
+      if (controller.current !== pending) return;
+      if (!response.ok || data.error) {
+        setError(data.error || "没有收到回答，请稍后重试。");
+        return;
+      }
+      if (data.exhausted && answer?.recommendations.length && clean === "换一批") {
+        setNotice(data.title + "。" + data.summary);
+        setMessage("");
+        return;
+      }
+      const reply = {
+        role: "assistant" as const,
+        content:
+          data.title + "。" + data.summary + data.recommendations.map((r) => recipeMap.get(r.slug)?.title).join("、"),
+      };
+      // A simple re-roll shouldn't evict the original dietary conditions.
+      const nextHistory =
+        clean === "换一批" && history.length
+          ? [...history.slice(0, -1), reply]
+          : [...history, { role: "user" as const, content: clean }, reply].slice(-6);
+      seen.current = [...new Set([...seen.current, ...data.recommendations.map((r) => r.slug)])].slice(-9);
+      if (data.urgency !== "normal") remember(null);
+      else remember({ draft, answer: data, history: nextHistory, seen: seen.current });
       setAnswer(data);
-      setHistory((current) => ([...current, { role: "user" as const, content: clean }, { role: "assistant" as const, content: `${data.title}。${data.summary}` }].slice(-6)));
+      setHistory(nextHistory);
       setMessage("");
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "暂时连接不上小厨，请稍后再试。 ");
+      requestAnimationFrame(() => output.current?.scrollIntoView({ block: "nearest" }));
+    } catch {
+      if (controller.current === pending) setError("暂时连不上小厨。问题已保留，可以重试或直接查菜谱。");
     } finally {
-      setLoading(false);
+      window.clearTimeout(timeout);
+      if (controller.current === pending) {
+        setLoading(false);
+        controller.current = null;
+      }
     }
+  }
+
+  function cancel() {
+    controller.current?.abort();
+    controller.current = null;
+    setLoading(false);
+  }
+
+  function reset() {
+    cancel();
+    remember(null);
+    seen.current = [];
+    setNotice("");
+    setAnswer(null);
+    setHistory([]);
+    setMessage("");
+    setError("");
+    input.current?.focus();
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -54,47 +156,219 @@ export function AiFoodAssistant({ recipeIndex }: { recipeIndex: RecipeIndexItem[
     void ask(message);
   }
 
-  function reset() {
-    setAnswer(null);
-    setHistory([]);
-    setMessage("");
-    setError("");
-  }
-
-  return <div className="grid items-start gap-5 lg:grid-cols-[.82fr_1.18fr] lg:gap-7">
-    <aside className="rounded-[28px] border border-white/80 bg-white/55 p-5 shadow-[0_18px_50px_rgba(111,67,42,.08)] backdrop-blur md:p-7 lg:sticky lg:top-24">
-      <div className="flex items-center gap-3"><span className="grid size-12 place-items-center rounded-2xl bg-primary text-white shadow-[0_10px_25px_rgba(240,100,58,.24)]"><Sparkles className="size-6" /></span><div><p className="text-xs font-bold tracking-[.16em] text-primary">DEEPSEEK 饮食助手</p><h2 className="mt-0.5 text-xl font-black">问小厨</h2></div></div>
-      <p className="mt-5 text-sm leading-7 text-muted-foreground">告诉我食材、时间、人数和忌口。</p>
-      <div className="mt-5 grid gap-2.5">{starters.map((starter) => <button key={starter} type="button" onClick={() => void ask(starter)} disabled={loading} className="group flex min-h-12 items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3 text-left text-sm font-semibold transition hover:-translate-y-0.5 hover:border-primary/35 hover:text-primary disabled:opacity-55"><span>{starter}</span><ArrowRight className="size-4 shrink-0 transition group-hover:translate-x-0.5" /></button>)}</div>
-      <div className="mt-5 rounded-2xl bg-accent/70 p-4 text-xs leading-6 text-accent-foreground"><div className="flex items-center gap-2 font-bold"><ShieldCheck className="size-4" />使用边界</div><p className="mt-1 text-accent-foreground/75">只推荐本站菜谱；健康问题不诊断、不替代医生。</p></div>
-    </aside>
-
-    <section className="min-h-[590px] rounded-[30px] border border-white/80 bg-card/90 p-4 shadow-[0_20px_55px_rgba(111,67,42,.10)] sm:p-6 md:p-8">
-      <div className="flex items-start justify-between gap-4"><div><p className="text-sm font-bold text-[#5e8557]">按你的条件推荐</p><h2 className="mt-1 text-2xl font-black tracking-tight md:text-3xl">今晚吃什么？</h2></div>{(answer || history.length > 0) && <button onClick={reset} type="button" className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border bg-white px-3.5 text-xs font-bold text-muted-foreground transition hover:border-primary/30 hover:text-primary"><RotateCcw className="size-4" />重新问</button>}</div>
-
-      <form onSubmit={submit} className="mt-6 rounded-[24px] border bg-white p-2 shadow-[0_12px_32px_rgba(111,67,42,.08)] focus-within:border-primary/45">
-        <label htmlFor="ai-question" className="sr-only">告诉问小厨你的饮食需求</label>
-        <textarea id="ai-question" value={message} onChange={(event) => setMessage(event.target.value.slice(0, 800))} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); if (message.trim().length >= 2) void ask(message); } }} placeholder="例如：20 分钟内，做一道不辣的鸡肉菜" className="min-h-28 w-full resize-none bg-transparent px-3 py-3 text-[15px] leading-7 outline-none placeholder:text-[#ad9a90] md:min-h-32 md:text-base" />
-        <div className="flex items-center justify-between gap-3 border-t px-2 pt-2"><span className="text-xs text-muted-foreground">{message.length}/800 · Enter 发送</span><button type="submit" disabled={loading || message.trim().length < 2} className="inline-flex h-11 items-center gap-2 rounded-2xl bg-primary px-4 text-sm font-bold text-white transition hover:bg-[#d94f2a] disabled:cursor-not-allowed disabled:opacity-50">{loading ? <LoaderCircle className="size-4 animate-spin" /> : <Send className="size-4" />}{loading ? "正在搭配" : "问小厨"}</button></div>
-      </form>
-
-      {error && <div role="alert" className="mt-4 flex items-start gap-3 rounded-2xl border border-destructive/20 bg-destructive/5 p-4 text-sm text-destructive"><AlertTriangle className="mt-0.5 size-5 shrink-0" /><span>{error}</span></div>}
-
-      {!answer && !loading && <div className="mt-8 grid gap-3 sm:grid-cols-3"><div className="rounded-2xl bg-[#fff0e3] p-4"><Clock3 className="size-5 text-primary" /><h3 className="mt-3 font-black">先看条件</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">时间、人数、食材一起考虑。</p></div><div className="rounded-2xl bg-[#eef6e9] p-4"><ChefHat className="size-5 text-[#5e8557]" /><h3 className="mt-3 font-black">只选站内菜谱</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">可直接进入烹饪模式。</p></div><div className="rounded-2xl bg-[#f7ecf2] p-4"><ShieldCheck className="size-5 text-[#9b5d78]" /><h3 className="mt-3 font-black">安全有边界</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">不诊断，危险信号先就医。</p></div></div>}
-
-      {loading && <div className="mt-8 space-y-3" aria-live="polite"><div className="h-7 w-44 animate-pulse rounded-full bg-muted" /><div className="h-20 animate-pulse rounded-2xl bg-muted" /><div className="grid gap-3 sm:grid-cols-2"><div className="h-36 animate-pulse rounded-2xl bg-muted" /><div className="h-36 animate-pulse rounded-2xl bg-muted" /></div></div>}
-
-      {answer && !loading && <div className="mt-7" aria-live="polite">
-        <div className={`rounded-[24px] p-5 md:p-6 ${answer.urgency === "emergency" ? "border border-destructive/25 bg-destructive/5" : answer.urgency === "medical-caution" ? "border border-[#e4bd66]/40 bg-[#fff7df]" : "bg-[#fff0e3]"}`}>
-          <div className="flex items-center gap-2 text-xs font-black tracking-wide text-primary"><Bot className="size-4" />{answer.intent}</div><h3 className="mt-2 text-xl font-black md:text-2xl">{answer.title}</h3><p className="mt-3 text-sm leading-7 text-muted-foreground md:text-[15px]">{answer.summary}</p>
-          {answer.caution && <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-white/70 p-3.5 text-xs leading-6 text-[#75563e]"><AlertTriangle className="mt-0.5 size-4 shrink-0 text-[#d08b2f]" /><span>{answer.caution}</span></div>}
+  return (
+    <div className="mx-auto max-w-[960px]">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="page-title flex items-center gap-3">
+          <Sparkles className="size-8 text-primary md:size-10" />
+          问小厨
+        </h1>
+        {answer && (
+          <button onClick={reset} type="button" className="text-link">
+            <RotateCcw />
+            重新问
+          </button>
+        )}
+      </div>
+      <p className="mt-2 text-sm leading-6 text-muted-foreground md:text-base">
+        说说手边的食材、时间和忌口，从站内菜谱里选。
+      </p>
+      <form
+        onSubmit={submit}
+        className="mt-5 rounded-[24px] border bg-white p-3 shadow-[0_9px_30px_#8347140e] focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/10 md:p-5"
+      >
+        <label htmlFor="ai-question" className="sr-only">
+          食材、人数、时间和忌口
+        </label>
+        <textarea
+          ref={input}
+          id="ai-question"
+          value={message}
+          readOnly={loading}
+          maxLength={800}
+          onChange={(e) => setMessage(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              void ask(message);
+            }
+          }}
+          placeholder={answer ? "补充新条件，比如：改成三个人吃" : "比如：两个人吃，有鸡蛋和番茄，20 分钟内，不辣"}
+          className="block min-h-24 w-full resize-y rounded-xl px-2 py-2 text-base leading-7 outline-none placeholder:text-muted-foreground focus-visible:outline-none md:text-lg"
+        />
+        <div className="mt-1 flex items-center justify-between gap-3 border-t pt-3">
+          <span className="pl-2 text-xs text-muted-foreground">
+            {message.length}/800<span className="hidden md:inline"> · Enter 发送，Shift + Enter 换行</span>
+          </span>
+          {loading ? (
+            <button type="button" className="secondary-action" onClick={cancel}>
+              <X />
+              停止
+            </button>
+          ) : (
+            <button type="submit" disabled={message.trim().length < 2} className="primary-action">
+              <Send />
+              {answer ? "继续问" : "问小厨"}
+            </button>
+          )}
         </div>
-
-        {answer.recommendations.length > 0 && <div className="mt-6"><div className="flex items-end justify-between"><h3 className="text-lg font-black">推荐菜谱</h3><span className="text-xs text-muted-foreground">共 {recipeIndex.length} 道</span></div><div className="mt-3 grid gap-3 sm:grid-cols-2">{answer.recommendations.map((item) => { const recipe = recipeMap.get(item.slug); if (!recipe) return null; return <Link key={item.slug} href={`/recipes/${item.slug}`} className="group rounded-[22px] border bg-white p-4 transition hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-[0_12px_30px_rgba(111,67,42,.09)]"><div className="flex items-start justify-between gap-3"><div><h4 className="text-lg font-black group-hover:text-primary">{recipe.title}</h4><div className="mt-2 flex flex-wrap gap-1.5">{recipe.featureTags.slice(0, 2).map((tag) => <span key={tag} className="rounded-full bg-secondary/60 px-2.5 py-1 text-[11px] font-bold text-secondary-foreground">{tag}</span>)}</div></div><span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"><Clock3 className="size-3.5" />{recipe.totalMinutes} 分钟</span></div><p className="mt-3 text-sm leading-6 text-muted-foreground">{item.reason}</p>{item.adjustment && <p className="mt-2 rounded-xl bg-muted/65 px-3 py-2 text-xs leading-5 text-[#6f5548]">调整：{item.adjustment}</p>}<span className="mt-3 inline-flex items-center gap-1 text-xs font-black text-primary">看备菜和步骤<ArrowRight className="size-3.5 transition group-hover:translate-x-0.5" /></span></Link>; })}</div></div>}
-
-        {answer.tips.length > 0 && <div className="mt-5 rounded-[22px] bg-accent/60 p-4"><h3 className="text-sm font-black text-accent-foreground">顺手记住</h3><ul className="mt-2 space-y-2 text-sm leading-6 text-accent-foreground/80">{answer.tips.map((tip) => <li key={tip} className="flex gap-2"><span className="mt-2 size-1.5 shrink-0 rounded-full bg-[#5e8557]" />{tip}</li>)}</ul></div>}
-        {answer.followUpQuestion && <button type="button" onClick={() => { setMessage(answer.followUpQuestion); document.getElementById("ai-question")?.focus(); }} className="mt-4 w-full rounded-2xl border border-dashed border-primary/30 bg-primary/[.035] px-4 py-3 text-left text-sm font-bold text-primary transition hover:bg-primary/[.07]">继续聊：{answer.followUpQuestion}</button>}
-      </div>}
-    </section>
-  </div>;
+      </form>
+      {error && (
+        <div
+          role="alert"
+          className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl bg-secondary p-3 text-sm text-destructive"
+        >
+          <AlertTriangle className="size-4" />
+          {error}
+          <Link className="text-link text-primary" href="/discover">
+            直接查菜谱 <ArrowRight />
+          </Link>
+        </div>
+      )}
+      <div aria-live="polite" aria-busy={loading} ref={output}>
+        {loading ? (
+          <p role="status" className="mt-6 flex gap-2 text-sm font-bold">
+            <LoaderCircle className="size-5 animate-spin text-primary" />
+            正在从菜库里挑选…
+          </p>
+        ) : answer ? (
+          <section className="mt-6">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <p className="truncate text-sm text-muted-foreground">你问：{history.at(-2)?.content}</p>
+              {answer.recommendations.length > 0 && !notice && (
+                <button type="button" onClick={() => void ask("换一批")} className="text-link shrink-0 text-primary">
+                  <RotateCcw />
+                  换一批
+                </button>
+              )}
+            </div>
+            {notice && (
+              <p
+                role="status"
+                className="mb-3 rounded-xl bg-accent px-4 py-3 text-sm leading-6 text-accent-foreground"
+              >
+                {notice}
+              </p>
+            )}
+            {!!answer.excludedSlugs?.length && (
+              <p className="mb-3 text-xs leading-5 text-muted-foreground">已沿用本次忌口，修改请点「重新问」。</p>
+            )}
+            <div
+              className={
+                answer.urgency === "emergency"
+                  ? "rounded-3xl bg-red-50 p-5 text-red-900"
+                  : "rounded-3xl bg-secondary/75 p-5 md:p-6"
+              }
+            >
+              <p className="mb-2 text-xs font-bold text-primary">
+                {answer.source === "model"
+                  ? "DeepSeek · 站内选菜"
+                  : answer.source === "safety"
+                    ? "紧急提示"
+                    : "站内条件筛选 · 未采用模型回答"}
+              </p>
+              <h2 className="text-xl font-black">{answer.title}</h2>
+              <p className="mt-1 text-sm leading-6">{answer.summary}</p>
+              {answer.caution && (
+                <p className="mt-2 flex items-start gap-2 text-sm leading-6">
+                  <AlertTriangle className="mt-1 size-4 shrink-0" />
+                  {answer.caution}
+                </p>
+              )}
+              {answer.nextMinutes && (
+                <button
+                  className="secondary-action mt-3"
+                  onClick={() => void ask("时间改为 " + answer.nextMinutes + " 分钟")}
+                >
+                  改为 {answer.nextMinutes} 分钟 <ArrowRight />
+                </button>
+              )}
+            </div>
+            {answer.recommendations.map((item) => {
+              const r = recipeMap.get(item.slug);
+              if (!r) return null;
+              const portion = "?servings=" + (answer.servings || r.servings) + "&from=%2Fassistant";
+              return (
+                <article
+                  key={item.slug}
+                  className="card-shadow mt-3 flex flex-col gap-4 rounded-3xl border bg-white p-5 md:flex-row md:items-center md:justify-between md:p-6"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h3 className="text-xl font-black">{r.title}</h3>
+                      <span className="flex items-center gap-1 text-sm text-muted-foreground">
+                        <Clock3 className="size-4" />
+                        {r.totalMinutes} 分钟 · {answer.servings || r.servings} 人份
+                      </span>
+                    </div>
+                    <p className="mt-2 text-sm leading-6 text-muted-foreground">{item.reason}</p>
+                    {item.portions && (
+                      <p className="mt-1 text-sm font-semibold leading-6 text-accent-foreground">{item.portions}</p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <Link
+                      className="secondary-action flex-1 px-3"
+                      href={"/recipes/" + r.slug + portion}
+                      aria-label={"看" + r.title + "的做法"}
+                    >
+                      看做法
+                    </Link>
+                    <Link
+                      className="primary-action flex-1 px-3"
+                      href={"/cook/" + r.slug + portion}
+                      aria-label={"开始做" + r.title}
+                    >
+                      <CookingPot />
+                      开始做
+                    </Link>
+                  </div>
+                </article>
+              );
+            })}
+            {answer.tips.length > 0 && (
+              <ul className="mt-4 list-disc space-y-1 pl-5 text-sm leading-6 text-muted-foreground">
+                {answer.tips.map((t, i) => (
+                  <li key={i}>{t}</li>
+                ))}
+              </ul>
+            )}
+            {answer.followUpQuestion && answer.urgency !== "emergency" && (
+              <button className="text-link mt-4 text-left text-primary" onClick={() => input.current?.focus()}>
+                {answer.followUpQuestion}
+                <ArrowRight />
+              </button>
+            )}
+          </section>
+        ) : (
+          <div className="mt-7">
+            <h2 className="mb-3 text-base font-black">试试这样问</h2>
+            <div className="grid gap-2.5 md:grid-cols-2">
+              {starters.map((starter) => (
+                <button
+                  key={starter}
+                  type="button"
+                  onClick={() => void ask(starter)}
+                  className="flex items-center justify-between gap-3 rounded-2xl border bg-white px-4 py-4 text-left text-sm font-medium transition-colors hover:border-primary/40 hover:text-primary"
+                >
+                  {starter}
+                  <ArrowRight className="size-4 shrink-0 text-primary" />
+                </button>
+              ))}
+            </div>
+            <Link
+              href="/blindbox"
+              className="mt-4 flex items-center gap-3 rounded-2xl bg-accent p-4 text-sm font-bold text-accent-foreground"
+            >
+              <Dices />
+              想配一桌？去食物盲盒生成菜单和购物清单 <ArrowRight className="ml-auto size-4 shrink-0" />
+            </Link>
+          </div>
+        )}
+      </div>
+      <p className="mt-6 text-xs leading-6 text-muted-foreground">
+        问题和最近 3 轮对话可能发给 DeepSeek，请勿填写个人敏感信息。仅供选菜参考，不代替医嘱。
+      </p>
+    </div>
+  );
 }

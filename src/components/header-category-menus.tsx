@@ -3,7 +3,7 @@
 import { ChevronDown, ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { audienceCategories, categories } from "@/lib/recipes";
+import { audienceCategories, categories } from "@/lib/recipe-search";
 import { cn } from "@/lib/utils";
 
 type MenuId = "dish" | "audience";
@@ -36,7 +36,10 @@ export function HeaderCategoryMenus() {
       if (!rootRef.current?.contains(event.target as Node)) setOpen(null);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(null);
+      if (event.key === "Escape" && open) {
+        rootRef.current?.querySelector<HTMLButtonElement>('[aria-expanded="true"]')?.focus();
+        setOpen(null);
+      }
     };
     document.addEventListener("pointerdown", closeOnOutside);
     document.addEventListener("keydown", closeOnEscape);
@@ -44,21 +47,21 @@ export function HeaderCategoryMenus() {
       document.removeEventListener("pointerdown", closeOnOutside);
       document.removeEventListener("keydown", closeOnEscape);
     };
-  }, []);
+  }, [open]);
 
   return (
-    <div ref={rootRef} className="flex items-center gap-1">
+    <div ref={rootRef} className="flex items-center gap-1" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(null); }}>
       {menus.map((menu) => {
         const expanded = open === menu.id;
         return (
           <div key={menu.id} className="relative">
             <button
               type="button"
-              aria-haspopup="menu"
+              aria-controls={expanded ? "menu-" + menu.id : undefined}
               aria-expanded={expanded}
               onClick={() => setOpen(expanded ? null : menu.id)}
               className={cn(
-                "inline-flex min-h-11 items-center gap-1 rounded-full px-2.5 font-semibold transition-colors hover:bg-secondary hover:text-primary xl:px-3",
+                "inline-flex min-h-11 items-center gap-1 rounded-full px-1.5 font-semibold transition-colors hover:bg-secondary hover:text-primary lg:px-2.5 xl:px-3",
                 expanded && "bg-secondary text-primary",
               )}
             >
@@ -66,13 +69,12 @@ export function HeaderCategoryMenus() {
               <ChevronDown className={cn("size-4 transition-transform", expanded && "rotate-180")} />
             </button>
             {expanded && (
-              <div role="menu" aria-label={menu.label} className="absolute left-1/2 top-[calc(100%+10px)] w-64 -translate-x-1/2 rounded-[20px] border border-border/80 bg-[#fffdf8] p-2.5 shadow-[0_20px_55px_rgba(83,48,31,.16)]">
+              <div id={"menu-" + menu.id} className="absolute left-1/2 top-[calc(100%+10px)] w-64 -translate-x-1/2 rounded-[20px] border border-border/80 bg-[#fffdf8] p-2.5 shadow-[0_20px_55px_rgba(83,48,31,.16)]">
                 <div className={cn("grid gap-1", menu.id === "dish" && "grid-cols-2")}>
                   {menu.items.map((item) => (
                     <Link
                       key={item.label}
                       href={item.href}
-                      role="menuitem"
                       onClick={() => setOpen(null)}
                       className="flex min-h-11 items-center rounded-xl px-3 text-sm font-bold transition hover:bg-secondary hover:text-primary focus-visible:bg-secondary focus-visible:text-primary focus-visible:outline-none"
                     >

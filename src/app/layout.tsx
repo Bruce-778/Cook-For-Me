@@ -1,30 +1,28 @@
 import type { Metadata, Viewport } from "next";
-import { Geist_Mono } from "next/font/google";
 import { BottomNav } from "@/components/bottom-nav";
+import { Feedback } from "@/components/feedback";
 import { SiteHeader } from "@/components/site-header";
+import { siteOrigin } from "@/lib/site-origin";
 import "./globals.css";
 
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
-
 export const metadata: Metadata = {
-  // Vercel can inject an environment variable with an empty value. Treat it
-  // the same as an unset optional variable so static page collection does not
-  // fail with `Invalid URL (input: '')`.
-  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3001"),
-  title: { default: "Cook for Me｜把每一道家常菜做明白", template: "%s｜Cook for Me" },
-  description: "温暖、准确、适合新手的中文家常菜谱网站。精确用量、清楚火候，一步一步陪你做好饭。",
+  metadataBase: siteOrigin(),
+  title: { default: "胡闹厨房 Cook for Me｜今天吃什么？", template: "%s｜胡闹厨房 Cook for Me" },
+  description: "选食材，搭菜单。跟着用量、火候和计时，一步步做好家常菜。",
   manifest: "/manifest.webmanifest",
 };
 
-export const viewport: Viewport = { themeColor: "#FFF8ED", colorScheme: "light" };
+export const viewport: Viewport = { themeColor: "#fffaf4", colorScheme: "light", viewportFit: "cover" };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="zh-CN" className={geistMono.variable} data-scroll-behavior="smooth">
-      <body className="min-h-screen overflow-x-hidden pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
+    <html lang="zh-CN" data-scroll-behavior="smooth">
+      <body className="min-h-screen pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0">
+        <a href="#main" className="sr-only z-[100] bg-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:p-3">跳至正文</a>
         <SiteHeader />
-        <main>{children}</main>
+        <main id="main">{children}</main>
         <BottomNav />
+        <Feedback />
       </body>
     </html>
   );

@@ -1,12 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
-import { publicRecipes, totalMinutes } from "@/lib/recipes";
+import { publicRecipes } from "@/lib/recipes";
+import { parseFilters, recipePreview, searchRecipes, sortLabels } from "@/lib/recipe-search";
 import { getLikeCountMap } from "@/lib/likes";
 
-export async function GET(request: NextRequest){
-  const p=request.nextUrl.searchParams;const q=p.get("q")??"";const category=p.get("category");const tags=p.getAll("tag");
-  const maxTime=Number(p.get("maxTime")??0);const difficulty=Number(p.get("difficulty")??0);const spice=p.has("spice")?Number(p.get("spice")):-1;const rawPage=Number(p.get("page")??1);const rawLimit=Number(p.get("limit")??24);
-  if(!Number.isFinite(maxTime)||maxTime<0||!Number.isInteger(difficulty)||difficulty<0||difficulty>5||!Number.isInteger(spice)||spice<-1||spice>3||!Number.isInteger(rawPage)||rawPage<1||!Number.isInteger(rawLimit)||rawLimit<1){return NextResponse.json({code:"INVALID_QUERY",message:"筛选、分页或排序参数无效。"},{status:400});}
-  const page=rawPage;const limit=Math.min(80,rawLimit);const counts=await getLikeCountMap();
-  const filtered=publicRecipes.map(recipe=>{const v=counts.get(recipe.slug);return v?{...recipe,likes:v.totalLikes,weeklyLikes:v.weeklyLikes}:recipe}).filter(r=>{const haystack=`${r.title}${r.aliases.join("")}${r.ingredients.map(i=>i.name).join("")}${r.tags.join("")}`;return(!q||haystack.includes(q))&&(!category||r.category===category)&&tags.every(t=>r.tags.includes(t))&&(!maxTime||totalMinutes(r)<=maxTime)&&(!difficulty||r.difficulty<=difficulty)&&(spice<0||r.spiceLevel===spice)});
-  const start=(page-1)*limit;return NextResponse.json({items:filtered.slice(start,start+limit),total:filtered.length,page,limit});
+export async function GET(request: NextRequest) {
+  const p = request.nextUrl.searchParams;
+  const filters = parseFilters(p);
+  const page = Number(p.get("page") ?? 1);
+  const rawLimit = Number(p.get("limit") ?? 24);
+  const invalidNumber = (["maxTime", "difficulty", "spice", "babyAge"] as const)
+    .some(key => p.has(key) && (!p.get(key)?.trim() || filters[key] !== Number(p.get(key))));
+  if (invalidNumber || !Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(rawLimit) || rawLimit < 1
+    || (p.get("q") ?? "").length > 120 || (filters.dietType && !["荤", "素", "半荤素"].includes(filters.dietType))
+    || (p.has("sort") && !Object.hasOwn(sortLabels, p.get("sort")!))) {
+    return NextResponse.json({ code: "INVALID_QUERY", message: "请检查筛选条件、排序和页码。" }, { status: 400 });
+  }
+  const limit = Math.min(80, rawLimit);
+  const counts = await getLikeCountMap();
+  const bySlug = new Map(publicRecipes.map(recipe => {
+    const v = counts.get(recipe.slug);
+    return [recipe.slug, v ? { ...recipe, likes: v.totalLikes, weeklyLikes: v.weeklyLikes } : recipe];
+  }));
+  const filtered = searchRecipes(Array.from(bySlug.values(), recipePreview), filters);
+  const start = (page - 1) * limit;
+  const items = filtered.slice(start, start + limit).map(r => bySlug.get(r.slug));
+  return NextResponse.json({ items, total: filtered.length, page, limit });
 }

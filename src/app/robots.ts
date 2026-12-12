@@ -1,13 +1,6 @@
 import type { MetadataRoute } from "next";
 
-function siteOrigin() {
-  const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-  try {
-    return new URL(configured || "http://localhost:3001");
-  } catch {
-    return new URL("http://localhost:3001");
-  }
-}
+import { siteOrigin } from "@/lib/site-origin";
 
 export default function robots(): MetadataRoute.Robots {
   const origin = siteOrigin();

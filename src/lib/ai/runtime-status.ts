@@ -43,6 +43,7 @@ function configured(value: string | undefined) {
 
 function classifyProbeFailure(status: number | null, error: unknown) {
   if (error instanceof Error && error.name === "TimeoutError") return "timeout";
+  if (status === 402) return "insufficient_balance";
   if (status === 401 || status === 403) return "invalid_key_or_forbidden";
   if (status === 404) return "endpoint_or_model_not_found";
   if (status === 429) return "rate_limited";
@@ -62,11 +63,12 @@ async function probeDeepSeek(baseUrl: string, model: string, apiKey: string | un
       body: JSON.stringify({
         model,
         messages: [{ role: "user", content: "只回复 OK" }],
+        thinking: { type: "disabled" },
         max_tokens: 8,
         temperature: 0,
       }),
       signal: AbortSignal.timeout(12_000),
-      cache: "no-store",
+      cache: "no-store", redirect: "error",
     });
     return {
       attempted: true,
@@ -99,11 +101,11 @@ export function isDiagnosticsRequestAuthorized(request: NextRequest) {
 
   if (process.env.NODE_ENV === "production") return false;
   const hostname = new URL(request.url).hostname;
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
 
 export async function collectAiRuntimeStatus(probe = false): Promise<AiRuntimeStatus> {
-  const baseUrl = (process.env.DEEPSEEK_API_BASE_URL || "https://api.deepseek.com").replace(/\/+$/, "");
+  const baseUrl = (process.env.DEEPSEEK_API_BASE_URL || "https://api.deepseek.com").trim().replace(/\/+$/, "");
   const model = process.env.DEEPSEEK_MODEL?.trim() || "deepseek-flash";
   const apiKey = process.env.DEEPSEEK_API_KEY?.trim();
   return {

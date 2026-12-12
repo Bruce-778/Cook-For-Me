@@ -1,28 +1,68 @@
 import Link from "next/link";
 import { Clock3 } from "lucide-react";
-import { Recipe, totalMinutes } from "@/lib/recipes";
+import { type RecipePreview, totalMinutes } from "@/lib/recipe-search";
+import type { Recipe } from "@/lib/recipes";
 import { FavoriteButton } from "./favorite-button";
 import { LikeButton } from "./like-button";
 import { DifficultyStars } from "./difficulty-stars";
 
-export function RecipeCard({ recipe }: { recipe: Recipe; priority?: boolean }) {
+type CardProps = { recipe: RecipePreview | Recipe; servings?: number; from?: string };
+
+export function RecipeCard({ recipe, servings, from }: CardProps) {
+  const query = new URLSearchParams();
+  if (servings) query.set("servings", String(servings));
+  if (from) query.set("from", from);
+  const href = "/recipes/" + recipe.slug + (query.size ? "?" + query : "");
+  const foods =
+    "foods" in recipe
+      ? recipe.foods
+      : recipe.ingredients.filter((i) => i.group !== "调料" && !i.name.endsWith("水")).map((i) => i.name);
   return (
-    <article className="group relative flex min-h-[250px] flex-col overflow-hidden rounded-[22px] border border-border/80 bg-card p-4 card-shadow transition duration-300 hover:-translate-y-1 hover:border-primary/20 hover:shadow-[0_18px_40px_rgba(111,67,42,.13)] sm:min-h-[270px] sm:p-5">
-      <div className="flex items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#fff2e8] px-3 py-1.5 text-xs font-black text-[#8f472d]"><Clock3 className="size-3.5" />{totalMinutes(recipe)} 分钟</span>
-        <span className="text-xs font-bold text-muted-foreground">{recipe.category}</span>
+    <article className="group relative flex min-w-0 flex-col rounded-[22px] border border-border/85 bg-white px-5 pt-4 pb-2.5 card-shadow transition-colors hover:border-primary/45 has-[:focus-visible]:border-primary">
+      <div className="flex items-center justify-between gap-2 text-xs font-bold">
+        <span className="inline-flex items-center gap-1.5 text-[#af431e]">
+          <Clock3 className="size-4" />
+          {totalMinutes(recipe)} 分钟
+        </span>
+        <span className="text-muted-foreground">
+          {recipe.babyAge
+            ? recipe.babyAge.min + "–" + recipe.babyAge.max + " 月龄"
+            : [...new Set([recipe.category, recipe.cookingMethod])].join(" · ")}
+        </span>
       </div>
-      <Link href={`/recipes/${recipe.slug}`} className="mt-5 block">
-        <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-xl font-black tracking-tight sm:text-2xl">{recipe.title}</h3>
+      <h3 className="mt-3 text-[1.35rem] font-black tracking-tight">
+        <Link
+          href={href}
+          prefetch={false}
+          className="after:absolute after:inset-0 after:rounded-[22px] hover:text-primary"
+        >
+          {recipe.title}
+        </Link>
+      </h3>
+      <p className="mt-1.5 truncate text-sm text-muted-foreground" title={foods.join("、")}>
+        {foods.slice(0, 3).join(" · ")}
+      </p>
+      <div className="mt-3 mb-4 flex flex-wrap gap-1.5">
+        {recipe.featureTags.slice(0, 2).map((tag) => (
+          <span key={tag} className="rounded-lg bg-[#fff3e8] px-2.5 py-1 text-xs font-bold text-[#97401d]">
+            {tag}
+          </span>
+        ))}
+      </div>
+      <div className="mt-auto flex items-center justify-between gap-1 border-t border-border/70 pt-2">
+        <DifficultyStars
+          difficulty={recipe.difficulty}
+          className="flex-col items-start gap-0.5 [&_svg]:size-3.5"
+          showLabel
+        />
+        <div className="relative -mr-2 flex items-center">
+          <LikeButton slug={recipe.slug} initialCount={recipe.likes} compact />
+          <FavoriteButton
+            slug={recipe.slug}
+            name={recipe.title}
+            className="border-none bg-transparent hover:bg-secondary/60"
+          />
         </div>
-        <div className="mt-4 flex min-h-16 flex-wrap content-start gap-2" aria-label={`${recipe.title}特点`}>
-          {recipe.featureTags.slice(0, 2).map(tag => <span key={tag} className="rounded-full bg-[#fff2e8] px-3 py-1.5 text-xs font-bold text-[#a74e2b]">{tag}</span>)}
-        </div>
-      </Link>
-      <div className="mt-auto flex items-end justify-between gap-3 border-t pt-4">
-        <div className="space-y-1.5 text-xs text-muted-foreground"><DifficultyStars difficulty={recipe.difficulty} /><p>{recipe.weeklyLikes ? `本周 ${recipe.weeklyLikes} 人点赞` : "暂无点赞"}</p></div>
-        <div className="flex gap-1.5"><LikeButton slug={recipe.slug} initialCount={recipe.likes} compact /><FavoriteButton slug={recipe.slug} className="size-10" /></div>
       </div>
     </article>
   );

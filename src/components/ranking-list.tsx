@@ -7,24 +7,24 @@ import { DifficultyStars } from "@/components/difficulty-stars";
 
 const podiumStyles = [
   {
-    label: "本周第一",
+    label: "近 7 天第一",
     badge: "金锅铲",
     surface: "bg-[#fff0d5]",
     accent: "bg-[#f3c75b] text-[#51370b]",
     ring: "ring-[#e9b63f]/45",
   },
   {
-    label: "本周第二",
+    label: "近 7 天第二",
     badge: "银汤勺",
     surface: "bg-[#f2f1ed]",
     accent: "bg-[#d8d7d2] text-[#4f4a43]",
     ring: "ring-[#b8b5ae]/40",
   },
   {
-    label: "本周第三",
+    label: "近 7 天第三",
     badge: "铜饭勺",
     surface: "bg-[#f7e5d8]",
-    accent: "bg-[#c98258] text-white",
+    accent: "bg-[#995026] text-white",
     ring: "ring-[#bd7147]/35",
   },
 ] as const;
@@ -64,7 +64,7 @@ function PodiumCard({ recipe, rank }: { recipe: Recipe; rank: number }) {
       className={cn(
         "group relative overflow-hidden rounded-[28px] border border-white/80 card-shadow",
         style.surface,
-        rank === 1 && "md:col-span-2 lg:col-span-1 lg:row-span-2",
+        rank === 1 && "md:col-span-2 lg:col-span-1",
       )}
     >
       <div className="flex items-center justify-between gap-4 p-5 pb-0 md:p-6 md:pb-0">
@@ -75,11 +75,11 @@ function PodiumCard({ recipe, rank }: { recipe: Recipe; rank: number }) {
             <p className="text-sm font-black">{style.badge}</p>
           </div>
         </div>
-        <p className="text-sm font-bold text-primary">本周 {recipe.weeklyLikes} 人喜欢</p>
+        <p className="text-sm font-bold text-primary">近 7 天 {recipe.weeklyLikes} 人喜欢</p>
       </div>
       <div className="relative p-5 md:p-6">
-        <FavoriteButton slug={recipe.slug} className="absolute -top-6 right-5 size-11" />
-        <Link href={`/recipes/${recipe.slug}`} className="block pr-10">
+        <FavoriteButton slug={recipe.slug} name={recipe.title} className="absolute top-2 right-5 size-11" />
+        <Link href={`/recipes/${recipe.slug}?from=/ranking`} className="block pr-10">
           <h2 className={cn("font-black tracking-tight", rank === 1 ? "text-2xl md:text-3xl" : "text-xl md:text-2xl")}>{recipe.title}</h2>
           <div className="mt-3 flex flex-wrap gap-1.5" aria-label={`${recipe.title}特点`}>
             {recipe.featureTags.map((tag) => <span key={tag} className="rounded-full bg-white/65 px-2.5 py-1 text-xs font-bold text-[#8f472d]">{tag}</span>)}
@@ -96,13 +96,12 @@ function PodiumCard({ recipe, rank }: { recipe: Recipe; rank: number }) {
 }
 
 export function RankingList({ recipes }: { recipes: Recipe[] }) {
-  if (recipes.length === 0) return <section className="mt-8 rounded-[28px] border border-dashed bg-card px-6 py-16 text-center"><div className="text-5xl">🥢</div><h2 className="mt-4 text-2xl font-black">本周还没有点赞</h2><p className="mt-2 text-muted-foreground">去发现菜谱，点下第一颗心。</p><Link href="/discover" className="mt-6 inline-flex min-h-11 items-center rounded-full bg-primary px-5 font-bold text-white">发现菜谱</Link></section>;
   const topThree = recipes.slice(0, 3);
   const rest = recipes.slice(3, 10);
 
   return (
     <>
-      <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-[1.12fr_.88fr] lg:grid-rows-2 lg:gap-5">
+      <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-5">
         {topThree.map((recipe, index) => <PodiumCard key={recipe.slug} recipe={recipe} rank={index + 1} />)}
       </div>
 
@@ -110,10 +109,10 @@ export function RankingList({ recipes }: { recipes: Recipe[] }) {
         <section className="mt-12 md:mt-16" aria-labelledby="weekly-list-heading">
           <div className="flex items-end justify-between gap-4">
             <div>
-              <p className="flex items-center gap-1.5 text-sm font-bold text-[#5e8557]"><ChefHat className="size-4" />也很受欢迎</p>
-              <h2 id="weekly-list-heading" className="mt-1 text-2xl font-black tracking-tight md:text-3xl">本周 Top 10</h2>
+              <p className="flex items-center gap-1.5 text-sm font-bold text-accent-foreground"><ChefHat className="size-4" />也很受欢迎</p>
+              <h2 id="weekly-list-heading" className="mt-1 text-2xl font-black tracking-tight md:text-3xl">近 7 天 Top 10</h2>
             </div>
-            <span className="hidden items-center gap-1.5 rounded-full bg-card px-4 py-2 text-xs font-bold text-muted-foreground shadow-sm sm:flex"><Sparkles className="size-3.5 text-primary" />每日更新</span>
+            <span className="hidden items-center gap-1.5 rounded-full bg-card px-4 py-2 text-xs font-bold text-muted-foreground shadow-sm sm:flex"><Sparkles className="size-3.5 text-primary" />滚动排行</span>
           </div>
 
           <ol className="mt-6 grid gap-3 lg:grid-cols-2 lg:gap-4">
@@ -122,15 +121,15 @@ export function RankingList({ recipes }: { recipes: Recipe[] }) {
               return (
                 <li key={recipe.slug} className="group flex items-center gap-3 rounded-[22px] border bg-card p-3 card-shadow transition hover:-translate-y-0.5 hover:border-primary/25 sm:gap-4 sm:p-4">
                   <RankBadge rank={rank} compact />
-                  <Link href={`/recipes/${recipe.slug}`} className="min-w-0 flex-1 py-1">
+                  <Link href={`/recipes/${recipe.slug}?from=/ranking`} className="min-w-0 flex-1 py-1">
                     <h3 className="truncate text-base font-black sm:text-lg">{recipe.title}</h3>
                     <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       <span>{totalMinutes(recipe)} 分钟</span>
                       <DifficultyStars difficulty={recipe.difficulty} />
                     </p>
-                    <p className="mt-2 text-xs font-bold text-primary sm:text-sm">本周 {recipe.weeklyLikes} 人喜欢 <span className="font-medium text-muted-foreground">· 累计 {recipe.likes}</span></p>
+                    <p className="mt-2 text-xs font-bold text-primary sm:text-sm">近 7 天 {recipe.weeklyLikes} 人喜欢 <span className="font-medium text-muted-foreground">· 累计 {recipe.likes}</span></p>
                   </Link>
-                  <FavoriteButton slug={recipe.slug} className="size-10 shrink-0 border-0 bg-transparent shadow-none" />
+                  <FavoriteButton slug={recipe.slug} name={recipe.title} className="size-10 shrink-0 border-0 bg-transparent shadow-none" />
                 </li>
               );
             })}
