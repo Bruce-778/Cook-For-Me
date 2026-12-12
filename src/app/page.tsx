@@ -121,7 +121,7 @@ export default function Home() {
         <span>胡闹厨房 · Cook for Me</span>
         <div className="flex items-center gap-5">
           <Link href="/ranking" className="text-link">
-            热门排行
+            菜谱榜单
           </Link>
           <Link href="/favorites" className="text-link">
             我的收藏

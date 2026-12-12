@@ -136,7 +136,9 @@ export async function POST(request: NextRequest) {
   if (assessHealthRisk(parsed.data.message).emergency) return jsonResponse(emergencyAdvice());
   const { candidates, fallback, risk, partial } = selectRecipes(parsed.data, publicRecipes);
   if (risk.emergency) return jsonResponse(emergencyAdvice());
-  if (!candidates.length || partial || risk.extremeWeight) return jsonResponse(fallback);
+  // Keep recognised health, medication and allergy conversations local to the
+  // service. The model is a menu picker, not a medical decision maker.
+  if (!candidates.length || partial || risk.medical || risk.extremeWeight) return jsonResponse(fallback);
 
   // Troubleshoot upstream failures without recording questions, model text, URLs or keys.
   const unavailable = (reason: string) => {

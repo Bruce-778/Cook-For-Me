@@ -19,6 +19,15 @@ export function totalMinutes(recipe: Pick<Recipe, "prepMinutes" | "activeMinutes
   return recipe.prepMinutes + recipe.activeMinutes + recipe.waitMinutes;
 }
 
+const water = /^(清水|温水|热水|温开水|凉开水|水)$/;
+
+// Count sauces and aromatics too: cola, for example, is filed under 调料.
+export function shoppingIngredients(recipe: Pick<RecipePreview, "foods" | "seasonings">) {
+  return [...new Set([...recipe.foods, ...recipe.seasonings])].filter(
+    (name) => !water.test(name) && name !== "食盐" && name !== "食用油",
+  );
+}
+
 // Only the searchable card fields cross the server/client boundary, never the full cookbook.
 export function recipePreview(recipe: Recipe) {
   const {
@@ -39,7 +48,7 @@ export function recipePreview(recipe: Recipe) {
     weeklyLikes,
     cookingMethod,
   } = recipe;
-  const foods = recipe.ingredients.filter((i) => i.group !== "调料" && !/^(清水|温水|热水|温开水)$/.test(i.name));
+  const foods = recipe.ingredients.filter((i) => i.group !== "调料" && !water.test(i.name));
   return {
     slug,
     title,
@@ -81,9 +90,16 @@ export const sortLabels = {
   recommended: "综合推荐",
   time: "用时最短",
   easy: "最易上手",
+  few: "用料最少",
   popular: "本周点赞",
   total: "累计点赞",
 };
+
+export function availableSorts(recipes: RecipePreview[]) {
+  const weekly = recipes.some((r) => r.weeklyLikes > 0);
+  const total = recipes.some((r) => r.likes > 0);
+  return Object.entries(sortLabels).filter(([key]) => (key !== "popular" || weekly) && (key !== "total" || total));
+}
 
 export function parseFilters(params: Pick<URLSearchParams, "get" | "getAll">): Filters {
   const str = (k: string) => params.get(k)?.trim() || "";
@@ -220,7 +236,9 @@ export function searchRecipes(recipes: RecipePreview[], filters: Partial<Filters
       case "time":
         return totalMinutes(x) - totalMinutes(y) || b.score - a.score;
       case "easy":
-        return x.difficulty - y.difficulty || totalMinutes(x) - totalMinutes(y);
+        return x.difficulty - y.difficulty || x.stepCount - y.stepCount || totalMinutes(x) - totalMinutes(y);
+      case "few":
+        return shoppingIngredients(x).length - shoppingIngredients(y).length || totalMinutes(x) - totalMinutes(y);
       case "total":
         return y.likes - x.likes || b.score - a.score;
       case "popular":

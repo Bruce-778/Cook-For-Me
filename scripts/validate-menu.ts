@@ -2,11 +2,29 @@ import assert from "node:assert/strict";
 import { recipes } from "../src/lib/recipes";
 import { excluded, generateMenu, type BlindBoxInput, type MenuResult } from "../src/lib/blindbox";
 import { amountFor } from "../src/lib/step-ingredients";
-import { discoverUrl, parseFilters, recipePreview, searchRecipes, totalMinutes } from "../src/lib/recipe-search";
+import { pantryBatch, restorePantry } from "../src/lib/pantry";
+import { recipeChart } from "../src/lib/recipe-charts";
+import {
+  availableSorts,
+  shoppingIngredients,
+  discoverUrl,
+  parseFilters,
+  recipePreview,
+  searchRecipes,
+  totalMinutes,
+} from "../src/lib/recipe-search";
 import { recipeOrigin } from "../src/lib/recipe-links";
 import { easeStarsForDifficulty } from "../src/lib/difficulty";
 
 const cards = recipes.map(recipePreview);
+const saved = restorePantry('{"foods":["鸡蛋"],"time":30,"start":4}', ["鸡蛋", "番茄"]);
+assert.deepEqual(saved, { foods: ["鸡蛋"], time: 30, start: 4 });
+assert.equal(restorePantry("bad", []), null);
+assert.equal(restorePantry('{"foods":["不可见"],"time":30}', []), null);
+assert.equal(restorePantry('{"foods":[],"time":15,"start":-4}', [])?.start, 0);
+assert.deepEqual(pantryBatch([1, 2], 4), { results: [1, 2], more: false, next: 0 });
+assert.deepEqual(pantryBatch([1, 2, 3, 4, 5, 6], saved.start), { results: [5, 6, 1, 2], more: true, next: 0 });
+assert.deepEqual(pantryBatch([], 0), { results: [], more: false, next: 0 });
 for (const card of cards) {
   assert.equal(searchRecipes(cards, { q: card.title })[0]?.slug, card.slug, card.title);
   assert.ok(!("steps" in card) && !("ingredients" in card));
@@ -39,6 +57,49 @@ assert.equal(recipeOrigin(url).href, url);
 for (const bad of ["//example.com", "/discover/../other", "/favorites?admin=1", null, ["x"]]) {
   assert.equal(recipeOrigin(bad).href, "/discover");
 }
+
+// A missing database and a genuine zero both give useful, non-popularity charts.
+const original = recipes.map((r) => r.slug);
+const empty = recipeChart(recipes, [], "popular");
+assert.equal(empty.active, "time");
+assert.deepEqual(empty.tabs, ["time", "easy", "few"]);
+assert.equal(recipeChart(recipes, [], ["few", "easy"]).active, "time");
+assert.deepEqual(
+  availableSorts(cards).map(([key]) => key),
+  ["recommended", "time", "easy", "few"],
+);
+assert.ok(shoppingIngredients(cards.find((r) => r.title === "可乐鸡翅")!).includes("普通可乐"));
+assert.deepEqual(shoppingIngredients(cards.find((r) => r.title === "蒜蓉菠菜")!), ["菠菜", "蒜"]);
+for (const by of empty.tabs) {
+  const { list, active } = recipeChart(recipes, [], by);
+  assert.equal(list.length, 10);
+  assert.equal(new Set(list.map((r) => r.slug)).size, 10);
+  assert.ok(list.every((r) => !r.babyAge));
+  assert.equal(active, by);
+  assert.equal(recipeOrigin("/ranking?by=" + by).href, "/ranking?by=" + by);
+  const value = (r: (typeof cards)[number]) =>
+    by === "time" ? totalMinutes(r) : by === "easy" ? r.difficulty : shoppingIngredients(r).length;
+  for (let n = 1; n < list.length; n++) {
+    assert.ok(value(list[n - 1]) <= value(list[n]));
+    if (by === "easy" && value(list[n - 1]) === value(list[n])) assert.ok(list[n - 1].stepCount <= list[n].stepCount);
+  }
+}
+assert.deepEqual(
+  recipes.map((r) => r.slug),
+  original,
+);
+assert.equal(recipeOrigin("/ranking?by=few&next=other").href, "/discover");
+const subset = recipes.filter((r) => r.editorialStatus === "reviewed");
+assert.deepEqual(
+  recipeChart(subset, [], "few").list,
+  searchRecipes(subset.filter((r) => !r.babyAge).map(recipePreview), { sort: "few" }).slice(0, 10),
+);
+const fixture = [{ ...recipes[0], likes: 2, weeklyLikes: 1 }];
+const withLikes = recipeChart(recipes, fixture, undefined);
+assert.equal(withLikes.active, "popular");
+assert.equal(withLikes.list[0].weeklyLikes, 1);
+assert.equal(recipeChart(recipes, fixture, "time").active, "time");
+assert.equal(availableSorts(fixture.map(recipePreview)).length, 6);
 
 const ids = (menu: MenuResult) => menu.recipes.map((r) => r.slug);
 let checked = 0;

@@ -3,16 +3,20 @@ import {
   expandExclusions,
   minutesRequested,
   normalizeQuantities,
-  recipeMatchesConstraints,
+  constraintFilter,
+  excludedAllergens,
 } from "./safeguards";
+import { allergyReply } from "./clarification";
 import { hasFood, totalMinutes } from "../recipe-search";
 import { scaledIngredient } from "../step-ingredients";
 import type { AiAdvice, AiChatRequest } from "./types";
 import type { Recipe } from "../recipes";
 
 const foods =
-  /鸡中翅|鸡翅中|鸡翅根|鸡翅|鸡胸肉|鸡腿|鸡肉|猪肉|排骨|五花肉|牛肉|牛腩|羊肉|鸭肉|鸡蛋|西红柿|番茄(?!酱)|土豆(?!淀粉)|马铃薯|豆腐|西兰花|大?白菜|胡萝卜|白萝卜|黄瓜|冬瓜|丝瓜|南瓜|菠菜|茄子|包菜|芹菜|西葫芦|玉米(?!淀粉)|青椒|四季豆|香菇|莲藕|山药|面条|米饭|大米|小米(?!辣)|虾皮|虾仁|虾|鱼肉|鱼(?!香)|鱿鱼|鲈鱼|鳕鱼|蛤蜊|扇贝|螃蟹|三文鱼|红豆|牛奶|芒果|香蕉|银耳|生菜|豆芽|金针菇|秋葵|芦笋|西蓝花|藕|莴笋|油麦菜|洋葱|西芹|蒜薹|蒜苔|木耳|豌豆|杏鲍菇|韭菜|豆角|紫菜|青菜|百合|雪梨|西米|燕麦|土鸡|金枪鱼|鸡爪|鸡胗|牛排|青口|龙虾|竹笋|菜花|馄饨皮|饺子皮|粉丝|桂鱼|龙利鱼|带鱼|蟹|带壳生蚝|生蚝|基围虾|糯米粉|面粉/g;
+  /普通可乐|可乐|鸡中翅|鸡翅中|鸡翅根|鸡翅|鸡胸肉|鸡腿|鸡肉|猪肉|排骨|五花肉|牛肉|牛腩|羊肉|鸭肉|鸡蛋|西红柿|番茄(?!酱)|土豆(?!淀粉)|马铃薯|豆腐|西兰花|大?白菜|胡萝卜|白萝卜|黄瓜|冬瓜|丝瓜|南瓜|菠菜|茄子|包菜|芹菜|西葫芦|玉米(?!淀粉)|青椒|四季豆|香菇|莲藕|山药|面条|米饭|大米|小米(?!辣)|虾皮|虾仁|虾米|虾|鱼肉|鱼(?!香)|鱿鱼|鲈鱼|鳕鱼|蛤蜊|扇贝|螃蟹|三文鱼|红豆|牛奶|芒果|香蕉|银耳|生菜|豆芽|金针菇|秋葵|芦笋|西蓝花|藕|莴笋|油麦菜|洋葱|西芹|蒜薹|蒜苔|木耳|豌豆|杏鲍菇|韭菜|豆角|紫菜|青菜|百合|雪梨|西米|燕麦|土鸡|金枪鱼|鸡爪|鸡胗|牛排|青口|龙虾|竹笋|菜花|馄饨皮|饺子皮|粉丝|桂鱼|龙利鱼|带鱼|蟹|带壳生蚝|生蚝|基围虾|糯米粉|面粉/g;
 const aliases: Record<string, string> = {
+  虾米: "虾",
+  普通可乐: "可乐",
   鸡中翅: "鸡翅",
   鸡翅中: "鸡翅",
   鸡翅根: "鸡翅",
@@ -30,12 +34,56 @@ const aliases: Record<string, string> = {
 };
 
 function requestedFoods(message: string) {
-  const words = [...expandExclusions(message).matchAll(foods)].filter((m) => {
+  const cleaned = message.replace(/有没有/g, "有").replace(/没买到?|缺少|缺了/g, "没有");
+  const words = [...expandExclusions(cleaned).matchAll(foods)].filter((m) => {
     const before = m.input.slice(Math.max(0, m.index - 4), m.index);
     const after = m.input.slice(m.index + m[0].length);
     return !/不吃$|不含$|没有$|无$|忌$|不喝$|不带$/.test(before) && !/^过敏|^不耐/.test(after);
   });
   return [...new Set(words.map((w) => aliases[w[0]] || w[0]))];
+}
+
+// Inventory constraints do not become permanent dietary exclusions.
+// Include sauces when the user explicitly says they're missing.
+function unavailableIngredients(text: string, recipes: Recipe[]) {
+  const missing = new Set<string>();
+  const phrases = Array.from(
+    text.matchAll(/(?<!有)(?:没有|没买到?|用完了|缺少|缺了)([^，,。；;！\n？]+)/g),
+    (m) => m[1],
+  );
+  if (!phrases.length) return missing;
+  const availableNames = new Set(recipes.flatMap((r) => r.ingredients.map((i) => i.name)));
+  for (const phrase of phrases) {
+    for (const part of phrase.split(/、|和|以及|跟|与|或|还有/)) {
+      const name = part.trim().replace(/^(?:任何|剩余的|多余的|普通|现成的)/, "");
+      const food = name.match(foods)?.[0];
+      for (const item of availableNames) {
+        if (
+          name.startsWith(item) ||
+          (food && name.startsWith(food) && hasFood([item], aliases[food] || food)) ||
+          (/^酱油/.test(name) && /生抽|老抽|酱油/.test(item))
+        )
+          missing.add(item);
+      }
+    }
+  }
+  return missing;
+}
+
+// An unspecified allergy is not resolved by a different request like “不吃辣”.
+// Only an explicit clarification should unblock recipe suggestions.
+function unclearAllergy(questions: string[], recipes: Recipe[]) {
+  const statements = questions.map((q) => q.replace(/(?:没有|没什么|无|没有任何)(?:食物|食材)?过敏(?:史|原)?/g, ""));
+  const last = statements.filter((q) => /过敏|不耐受/.test(q)).at(-1);
+  if (!last) return false;
+  const details = last
+    .split(/[，,。；;！\n？]/)
+    .filter((q) => /过敏|不耐受/.test(q))
+    .join("。");
+  if (excludedAllergens(details).length) return false;
+  const normalized = expandExclusions(details);
+  const allows = constraintFilter(normalized.replace(/不吃辣|不辣|纯素|不吃肉|吃素/g, ""), 0);
+  return !recipes.some((r) => !allows(r));
 }
 
 function servingsRequested(text: string) {
@@ -80,7 +128,11 @@ export function mainPortions(recipe: Recipe, servings = recipe.servings) {
 }
 
 export function selectRecipes(request: AiChatRequest, recipes: Recipe[]) {
-  const questions = [...request.history.filter((h) => h.role === "user").map((h) => h.content), request.message];
+  const questions: string[] = [];
+  const messages = [...request.history.filter((h) => h.role === "user").map((h) => h.content), request.message];
+  for (const message of messages) {
+    questions.push(unclearAllergy(questions, recipes) ? allergyReply(message) : message);
+  }
   const text = questions.join("。");
   const risk = assessHealthRisk(text);
   const maxTime = minutesRequested(text);
@@ -96,13 +148,13 @@ export function selectRecipes(request: AiChatRequest, recipes: Recipe[]) {
       .slice()
       .reverse()
       .find((q) => requestedFoods(q).length || recipes.some((r) => q.includes(r.title))) ?? "";
-  const explicitDish = recipes.find(
-    (r) => focus.includes(r.title) && !expandExclusions(focus).includes("不吃" + r.title),
-  );
-  const wanted = explicitDish ? [] : requestedFoods(focus);
+  const normalizedFocus = expandExclusions(focus);
+  const explicitDish = recipes.find((r) => focus.includes(r.title) && !normalizedFocus.includes("不吃" + r.title));
+  const inventory = explicitDish ? focus.replace(explicitDish.title, "") : focus;
+  const wanted = explicitDish && !/只有|只剩|仅有|只用|只能用/.test(inventory) ? [] : requestedFoods(inventory);
   const pantryOnly =
     wanted.length > 0 &&
-    /(?:只剩|只有|仅有|只用|只能用|仅用)(?!\s*(?:\d|[一二三四五六七八九十半]){1,4}\s*(?:个)?(?:小时|分|人))|不想买|不用买|其他没|别的没/.test(
+    /(?:只剩|只有|仅有|只用|只能用|仅用)(?!\s*(?:\d|[一二三四五六七八九十半]){1,4}\s*(?:个)?(?:小时|分|人))|不想买|不用买|其他没|别的没|没有(?:任何)?(?:(?:别的|其他|其它)(?:食材|菜|材料|东西)|配菜)/.test(
       focus,
     );
   const wantSpice =
@@ -111,29 +163,32 @@ export function selectRecipes(request: AiChatRequest, recipes: Recipe[]) {
   // Text history is deliberately short. Keep exclusions separately within this
   // conversation, intersected with the public catalogue. The client can narrow
   // the set of choices but cannot override the current server-side checks.
+  const meetsDiet = constraintFilter(text, 0);
   const prior = new Set(request.excludedSlugs);
-  const blocked = new Set(
-    recipes.filter((r) => prior.has(r.slug) || !recipeMatchesConstraints(r, text, 0)).map((r) => r.slug),
-  );
+  const blocked = new Set(recipes.filter((r) => prior.has(r.slug) || !meetsDiet(r)).map((r) => r.slug));
+  const needsAllergen = unclearAllergy(questions, recipes);
+  const missing = unavailableIngredients(text, recipes);
   const ranked = recipes
     .flatMap((recipe) => {
       if (outOfRange || (appliance && !appliance(recipe)) || (wantSpice && !recipe.spiceLevel)) return [];
       if (explicitDish ? recipe.slug !== explicitDish.slug : course && !course(recipe)) return [];
-      if (blocked.has(recipe.slug)) return [];
+      if (needsAllergen || blocked.has(recipe.slug) || recipe.ingredients.some((i) => missing.has(i.name))) return [];
       if (
         baby
           ? !age || !recipe.babyAge || Number(age) < recipe.babyAge.min || Number(age) > recipe.babyAge.max
           : recipe.babyAge
       )
         return [];
-      const ingredients = recipe.ingredients.filter((i) => i.group !== "调料").map((i) => i.name);
+      const ingredients = recipe.ingredients
+        .filter((i) => i.group !== "调料" || i.name === "普通可乐")
+        .map((i) => i.name);
       const matches = wanted.filter((word) => hasFood(ingredients, word));
       if (wanted.length && !matches.length) return [];
       if (
         pantryOnly &&
         recipe.ingredients.some(
           (i) =>
-            i.group !== "调料" &&
+            (i.group !== "调料" || i.name === "普通可乐") &&
             !/^(?:清水|温水|热水|温开水|凉开水|姜|蒜|小葱|大葱|葱)$/.test(i.name) &&
             !wanted.some((word) => hasFood([i.name], word)),
         )
@@ -184,32 +239,37 @@ export function selectRecipes(request: AiChatRequest, recipes: Recipe[]) {
     nextMinutes,
     excludedSlugs: blocked.size ? [...blocked] : undefined,
     intent: risk.medical ? "身体不适" : wanted.length ? "现有食材" : "日常选择",
-    title: exhausted
-      ? "这些条件下没有其他菜了"
-      : empty
-        ? "暂时没有符合的菜"
-        : partial
-          ? "这些菜能用上部分食材"
-          : "按你的条件筛好了",
-    summary: exhausted
-      ? "可以多留一点时间，或换种食材再试。忌口不用改。"
-      : empty
-        ? outOfRange
-          ? "菜谱支持 1–8 人份。人数更多时，请分批备菜、分锅烹饪。"
-          : baby && !age
-            ? "给宝宝做辅食，需要先知道宝宝几个月大。"
-            : baby && age && (Number(age) < 6 || Number(age) > 24)
-              ? "目前只有 6–24 月龄的辅食。请按宝宝的实际进食能力选择。"
-              : pantryOnly && !nextMinutes
-                ? "现有食材还凑不齐站内配方。可以再告诉我还有哪些配菜。"
-                : appliance && !nextMinutes
-                  ? "菜库里没有能确认只用这件厨具完成的做法。"
-                  : nextMinutes
-                    ? "保留食材和忌口条件，菜库里最快也需要 " + nextMinutes + " 分钟。"
-                    : "试着换一种食材，或多留一点时间。请保留必要的饮食限制。"
-        : partial
-          ? "没有一道菜同时用到全部食材，可以分开做。"
-          : "按站内配方筛选，点开就能查看每一步。",
+    title: needsAllergen
+      ? "需要避开哪些食材？"
+      : exhausted
+        ? "这些条件下没有其他菜了"
+        : empty
+          ? "暂时没有符合的菜"
+          : partial
+            ? "这些菜能用上部分食材"
+            : "按你的条件筛好了",
+    clarifyAllergy: needsAllergen || undefined,
+    summary: needsAllergen
+      ? "直接回复食材名，例如「鸡蛋、牛奶」。识别不清时先不推荐。"
+      : exhausted
+        ? "可以多留一点时间，或换种食材再试。忌口不用改。"
+        : empty
+          ? outOfRange
+            ? "菜谱支持 1–8 人份。人数更多时，请分批备菜、分锅烹饪。"
+            : baby && !age
+              ? "给宝宝做辅食，需要先知道宝宝几个月大。"
+              : baby && age && (Number(age) < 6 || Number(age) > 24)
+                ? "目前只有 6–24 月龄的辅食。请按宝宝的实际进食能力选择。"
+                : pantryOnly && !nextMinutes
+                  ? "现有食材还凑不齐站内配方。可以再告诉我还有哪些配菜。"
+                  : appliance && !nextMinutes
+                    ? "菜库里没有能确认只用这件厨具完成的做法。"
+                    : nextMinutes
+                      ? "保留食材和忌口条件，菜库里最快也需要 " + nextMinutes + " 分钟。"
+                      : "试着换一种食材，或多留一点时间。请保留必要的饮食限制。"
+          : partial
+            ? "没有一道菜同时用到全部食材，可以分开做。"
+            : "按站内配方筛选，点开就能查看每一步。",
     recommendations: options.slice(0, 3).map(({ recipe, matches }) => ({
       slug: recipe.slug,
       portions: mainPortions(recipe, servings),

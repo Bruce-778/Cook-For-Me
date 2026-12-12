@@ -22,7 +22,7 @@ export function Brand() {
 const destinations = [
   ["/assistant", "问小厨"],
   ["/blindbox", "食物盲盒"],
-  ["/ranking", "热门排行"],
+  ["/ranking", "菜谱榜单"],
 ];
 
 export function SiteHeader() {

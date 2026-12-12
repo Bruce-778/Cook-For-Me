@@ -14,7 +14,7 @@
 
 ## 本地启动
 
-环境要求：Node.js 22.13+、pnpm 11（见 package.json）。未配置 Supabase 时可浏览和收藏，页面隐藏点赞按钮，排行显示未连接状态。待复核菜也可在本地查看、加入盲盒和进入烹饪模式，详情页会显示其复核状态。
+环境要求：Node.js 22.13+、pnpm 11（见 package.json）。未配置 Supabase 时可浏览和收藏，页面隐藏点赞按钮，可按总用时、易做程度和用料选菜。待复核菜也可在本地查看、加入盲盒和进入烹饪模式，详情页会显示其复核状态。
 
 ```bash
 pnpm install --frozen-lockfile
@@ -68,19 +68,19 @@ pnpm build
 CHECK_BILIBILI_ONLINE=1 pnpm validate:videos
 ```
 
-启动本地服务后执行 `LOCAL_BASE_URL=http://localhost:3001 pnpm test:local`（备用端口改为 3101）。它检查全部公开菜谱详情/烹饪页、详情 API、搜索分页、B 站入口、盲盒换菜和恢复、站点地图、匿名权限与错误边界。不会发送实际模型请求，也不写入点赞。生产构建完成后可在一个终端用 `pnpm exec next start -p 3101` 启动，在另一个终端运行 `CHECK_PRODUCTION_BUILD=1 LOCAL_BASE_URL=http://localhost:3101 pnpm test:local` 检查生产诊断保护。脚本和服务的 `KEEP_DRAFT_RECIPES_PRIVATE` 应保持一致。
+启动本地服务后执行 `LOCAL_BASE_URL=http://localhost:3001 pnpm test:local`（备用端口改为 3101）。它检查全部公开菜谱详情/烹饪页、详情 API、搜索分页、榜单与返回路径、B 站入口、盲盒换菜和恢复、站点地图、匿名权限与错误边界。不会发送实际模型请求，也不写入点赞。生产构建完成后可在一个终端用 `pnpm exec next start -p 3101` 启动，在另一个终端运行 `CHECK_PRODUCTION_BUILD=1 LOCAL_BASE_URL=http://localhost:3101 pnpm test:local` 检查生产诊断保护。脚本和服务的 `KEEP_DRAFT_RECIPES_PRIVATE` 应保持一致。
 
 联网检查也不代替完整播放或实做。菜谱和视频的持续维护流程见 [内容维护说明](docs/content-maintenance.md)。
 
 ## 当前页面
 
-- `/`：多食材和时间筛选、继续上次烹饪、地方风味
+- `/`：多食材和时间筛选、继续上次烹饪、地方风味；同一标签页记住「换一批」的位置。
 - `/discover`：按菜名、食材、分类、时间和星级找菜，筛选可随网址分享；星越多越易做
 - `/assistant`：按现有食材、时间、忌口与一般饮食目标推荐站内菜谱
 - `/blindbox`：食物盲盒：按人数、时间、忌口配菜单，或按月龄单独生成 1 份辅食
 - `/recipes/[slug]`：菜谱详情、人数换算和食材勾选
 - `/cook/[slug]`：沉浸式逐步烹饪、计时和进度恢复
-- `/ranking`：最近热门排行
+- `/ranking`：快手、易做、省料三种榜单；有近 7 天真实点赞时才显示人气榜。省料按去重后的食材与调料种类排序，不计水、食盐和食用油。
 - `/favorites`：浏览器本地收藏、最近看过、盲盒偏好
 - `/sitemap.xml`：只收录正式复核菜谱和公开内容页
 - `/robots.txt`：屏蔽 API、收藏页和维护用的 AI 状态页

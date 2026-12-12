@@ -14,6 +14,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { allergyReply } from "@/lib/ai/clarification";
 import type { AiAdvice, AiChatRequest } from "@/lib/ai/types";
 
 type RecipeIndexItem = { slug: string; title: string; totalMinutes: number; servings: number };
@@ -73,7 +74,8 @@ export function AiFoodAssistant({ recipeIndex, draft }: { recipeIndex: RecipeInd
   }, [draft]);
 
   async function ask(question: string) {
-    const clean = question.trim();
+    const raw = question.trim();
+    const clean = answer?.clarifyAllergy ? allergyReply(raw) : raw;
     if (clean.length < 2 || controller.current) return;
     const pending = new AbortController();
     controller.current = pending;
@@ -193,7 +195,13 @@ export function AiFoodAssistant({ recipeIndex, draft }: { recipeIndex: RecipeInd
               void ask(message);
             }
           }}
-          placeholder={answer ? "补充新条件，比如：改成三个人吃" : "比如：两个人吃，有鸡蛋和番茄，20 分钟内，不辣"}
+          placeholder={
+            answer?.clarifyAllergy
+              ? "需要避开的食材，如鸡蛋、牛奶"
+              : answer
+                ? "补充新条件，比如：改成三个人吃"
+                : "比如：两个人吃，有鸡蛋和番茄，20 分钟内，不辣"
+          }
           className="block min-h-24 w-full resize-y rounded-xl px-2 py-2 text-base leading-7 outline-none placeholder:text-muted-foreground focus-visible:outline-none md:text-lg"
         />
         <div className="mt-1 flex items-center justify-between gap-3 border-t pt-3">
@@ -206,7 +214,11 @@ export function AiFoodAssistant({ recipeIndex, draft }: { recipeIndex: RecipeInd
               停止
             </button>
           ) : (
-            <button type="submit" disabled={message.trim().length < 2} className="primary-action">
+            <button
+              type="submit"
+              disabled={message.trim().length < (answer?.clarifyAllergy ? 1 : 2)}
+              className="primary-action"
+            >
               <Send />
               {answer ? "继续问" : "问小厨"}
             </button>
@@ -250,8 +262,8 @@ export function AiFoodAssistant({ recipeIndex, draft }: { recipeIndex: RecipeInd
                 {notice}
               </p>
             )}
-            {!!answer.excludedSlugs?.length && (
-              <p className="mb-3 text-xs leading-5 text-muted-foreground">已沿用本次忌口，修改请点「重新问」。</p>
+            {!!answer.excludedSlugs?.length && !answer.clarifyAllergy && (
+              <p className="mb-3 text-xs leading-5 text-muted-foreground">已保留本次限制，修改请点「重新问」。</p>
             )}
             <div
               className={

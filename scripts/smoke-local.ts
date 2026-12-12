@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { recipes as catalog, publicRecipes as recipes, type Recipe } from "../src/lib/recipes";
+import { recipeChart, charts } from "../src/lib/recipe-charts";
 import { excluded, type MenuResult } from "../src/lib/blindbox";
 
 const origin = process.env.LOCAL_BASE_URL ?? "http://localhost:3001";
@@ -17,6 +18,21 @@ async function request(path: string, expected = 200, body?: unknown) {
 
 async function main() {
   for (const path of ["/", "/discover", "/favorites", "/ranking", "/blindbox", "/assistant"]) await request(path);
+  for (const by of ["time", "easy", "few"] as const) {
+    const chart = await (await request("/ranking?by=" + by)).text();
+    const expected = recipeChart(recipes, [], by).list;
+    assert.ok(chart.includes(charts[by].note));
+    assert.deepEqual(
+      Array.from(chart.matchAll(/href="\/recipes\/([a-z0-9-]+)\?from=%2Franking%3Fby%3D[a-z]+"/g), (m) => m[1]),
+      expected.map((r) => r.slug),
+    );
+  }
+  const back = await (await request("/recipes/tomato-scrambled-eggs?from=%2Franking%3Fby%3Dfew")).text();
+  assert.ok(back.includes("返回榜单") && back.includes('href="/ranking?by=few"'));
+  await request("/api/ranking/weekly?limit=0", 400);
+  const week = await (await request("/api/ranking/weekly?limit=5")).json();
+  assert.ok(week.items.length <= 5 && week.items.every((r: Recipe) => r.weeklyLikes > 0));
+  if (!week.available) assert.deepEqual(week.items, []);
   const manifest = await (await request("/manifest.webmanifest")).json();
   assert.equal(manifest.short_name, "胡闹厨房");
   for (const icon of manifest.icons) {
@@ -49,6 +65,18 @@ async function main() {
   const advice = await emergency.json();
   assert.equal(advice.source, "safety");
   assert.deepEqual(advice.recommendations, []);
+  const allergy = await (await request("/api/ai/advice", 200, { message: "家里有人过敏，不想吃辣" })).json();
+  assert.equal(allergy.clarifyAllergy, true);
+  assert.equal(allergy.source, "catalog");
+  assert.deepEqual(allergy.recommendations, []);
+  const avoid = await (
+    await request("/api/ai/advice", 200, {
+      message: "鸡蛋",
+      history: [{ role: "user", content: "家里有人过敏，不想吃辣" }],
+    })
+  ).json();
+  assert.equal(avoid.source, "catalog");
+  assert.ok(avoid.excludedSlugs.includes("tomato-scrambled-eggs"));
   await request("/api/ai/advice", 400, { message: " " });
   await request("/api/ai/advice", 413, { message: "菜".repeat(4_100) });
   const matches = await (await request("/api/recipes?q=西红柿、鸡蛋&maxTime=15&spice=0")).json();
@@ -137,7 +165,7 @@ async function main() {
     currentSlugs: ["x".repeat(17_000)],
   });
   console.log(
-    `✓ 6 个主页面、${recipes.length} 个详情页、${recipes.length} 个烹饪页、${recipes.length} 个详情 API、站点地图、搜索分页、AI 分流、匿名权限、视频入口、换菜与恢复、错误边界通过本地 HTTP 冒烟测试。`,
+    `✓ 6 个主页面、${recipes.length} 个详情页、${recipes.length} 个烹饪页、${recipes.length} 个详情 API、站点地图、三种榜单、搜索分页、AI 分流、匿名权限、视频入口、换菜与恢复、错误边界通过本地 HTTP 冒烟测试。`,
   );
   console.log("未调用付费 AI、未写入点赞数据库；HTTP 检查不替代浏览器交互或实做复核。");
 }

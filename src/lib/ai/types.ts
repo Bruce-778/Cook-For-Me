@@ -42,6 +42,7 @@ export const aiAdviceSchema = z.object({
   source: z.enum(["model", "catalog", "safety"]).optional(),
   servings: z.number().int().min(1).max(8).optional(),
   nextMinutes: z.number().positive().optional(),
+  clarifyAllergy: z.boolean().optional(),
   exhausted: z.boolean().optional(),
   modelUnavailable: z.boolean().optional(),
   excludedSlugs,

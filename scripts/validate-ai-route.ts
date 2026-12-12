@@ -83,6 +83,16 @@ async function main() {
     assert.deepEqual(afterHistory?.excludedSlugs, [slug]);
     assert.equal((await request({ message: "20分钟，不辣，鸡肉" }))?.nextMinutes, 30);
     assert.equal((await request({ message: "不吃虾和鸡蛋，我想做番茄炒蛋" }))?.recommendations.length, 0);
+    const clarification = await request({ message: "我过敏，不吃辣" });
+    assert.ok(clarification?.clarifyAllergy);
+    assert.deepEqual(clarification.recommendations, []);
+    const filtered = await request({ message: "鸡蛋、虾子", history: [{ role: "user", content: "我过敏，不吃辣" }] });
+    assert.equal(filtered?.source, "catalog");
+    assert.ok(filtered.recommendations.length > 0);
+    assert.ok(
+      filtered.excludedSlugs?.includes("tomato-scrambled-eggs") && filtered.excludedSlugs.includes("boiled-shrimp"),
+    );
+    assert.equal((await request({ message: "我在用药，想吃点清淡的" }))?.source, "catalog");
     assert.equal(calls, 0);
     const answer = await request(question);
     assert.equal(answer?.source, "model");

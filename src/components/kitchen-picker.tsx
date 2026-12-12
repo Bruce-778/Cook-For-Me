@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Check, ChevronRight, Plus, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { discoverUrl, ingredientShortcuts, searchRecipes, type RecipePreview } from "@/lib/recipe-search";
+import { pantryBatch, pantryTimes, restorePantry } from "@/lib/pantry";
 import { RecipeCard } from "./recipe-card";
 
 const suggestions = [
@@ -16,7 +17,6 @@ const suggestions = [
   "手撕包菜",
   "冬瓜排骨汤",
 ];
-const times = [0, 15, 30, 60];
 const pickKey = "cfm:v1:pantry";
 
 export function KitchenPicker({ recipes }: { recipes: RecipePreview[] }) {
@@ -32,10 +32,11 @@ export function KitchenPicker({ recipes }: { recipes: RecipePreview[] }) {
   useEffect(() => {
     const id = window.setTimeout(() => {
       try {
-        const saved = JSON.parse(window.sessionStorage.getItem(pickKey) || "null");
-        if (!saved || !times.includes(saved.time) || !Array.isArray(saved.foods)) return;
-        select(options.filter((item) => saved.foods.includes(item)));
+        const saved = restorePantry(window.sessionStorage.getItem(pickKey), options);
+        if (!saved) return;
+        select(saved.foods);
         setTime(saved.time);
+        setStart(saved.start);
       } catch {
         /* Temporary selections are optional. */
       }
@@ -51,19 +52,17 @@ export function KitchenPicker({ recipes }: { recipes: RecipePreview[] }) {
     };
     return matches.sort((a, b) => rank(a) - rank(b));
   }, [maxTime, q, recipes]);
-  const results = filtered.slice(start, start + 4);
-  if (filtered.length > 4 && results.length < 4) results.push(...filtered.slice(0, 4 - results.length));
-  const more = filtered.length > 4;
+  const { results, more, next: nextBatch } = pantryBatch(filtered, start);
   const choices =
     !filtered.length && selected.length > 1
       ? selected.filter((item) => searchRecipes(recipes, { q: item, maxTime }).length)
       : [];
-  function choose(next: string[], time = maxTime) {
+  function choose(next: string[], time = maxTime, offset = 0) {
     select(next);
     setTime(time);
-    setStart(0);
+    setStart(offset);
     try {
-      window.sessionStorage.setItem(pickKey, JSON.stringify({ foods: next, time }));
+      window.sessionStorage.setItem(pickKey, JSON.stringify({ foods: next, time, start: offset }));
     } catch {
       /* The picker still works without storage. */
     }
@@ -106,7 +105,7 @@ export function KitchenPicker({ recipes }: { recipes: RecipePreview[] }) {
       </div>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 md:mt-6">
         <div className="flex flex-wrap gap-1.5" aria-label="按时间选择">
-          {times.map((time) => (
+          {pantryTimes.map((time) => (
             <button
               key={time}
               type="button"
@@ -127,7 +126,7 @@ export function KitchenPicker({ recipes }: { recipes: RecipePreview[] }) {
             <button
               type="button"
               className="text-link text-primary"
-              onClick={() => setStart(start + 4 >= filtered.length ? 0 : start + 4)}
+              onClick={() => choose(selected, maxTime, nextBatch)}
             >
               <RefreshCw /> 换一批
             </button>

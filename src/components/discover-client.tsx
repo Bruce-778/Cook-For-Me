@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, ChevronDown, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
+import { ChevronDown, Search, SearchX, SlidersHorizontal, Sparkles, Trophy, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { easeFilterLabel } from "@/lib/difficulty";
@@ -15,7 +15,7 @@ import {
   parseFilters,
   searchRecipes,
   searchTerms,
-  sortLabels,
+  availableSorts,
   type Filters,
   type RecipePreview,
 } from "@/lib/recipe-search";
@@ -26,7 +26,12 @@ const spiceLabels = ["不辣", "微辣", "中辣", "很辣"];
 
 export function DiscoverClient({ recipes }: { recipes: RecipePreview[] }) {
   const params = useSearchParams();
-  const filters = useMemo(() => parseFilters(params), [params]);
+  const sorts = useMemo(() => availableSorts(recipes), [recipes]);
+  const filters = useMemo(() => {
+    const next = parseFilters(params);
+    if (!sorts.some(([key]) => key === next.sort)) next.sort = defaultFilters.sort;
+    return next;
+  }, [params, sorts]);
   const { q, category, tags, maxTime, sort, difficulty, spice, dietType, babyAge } = filters;
   const cuisine = tags.find((tag) => cuisineCategories.includes(tag)) ?? "";
   const [open, setOpen] = useState(false);
@@ -66,11 +71,19 @@ export function DiscoverClient({ recipes }: { recipes: RecipePreview[] }) {
       });
   return (
     <div className="page-shell section-pad">
-      <header className="flex flex-wrap items-center justify-between gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="page-title">发现菜谱</h1>
-        <Link href="/assistant" className="text-link">
-          不知道做什么？问小厨 <ArrowRight />
-        </Link>
+        <div className="flex items-center gap-3 sm:gap-5">
+          <Link href="/ranking" className="text-link" aria-label="菜谱榜单">
+            <Trophy aria-hidden />
+            <span>
+              <span className="hidden sm:inline">菜谱</span>榜单
+            </span>
+          </Link>
+          <Link href="/assistant" className="text-link text-primary">
+            <Sparkles aria-hidden /> 问小厨
+          </Link>
+        </div>
       </header>
       <div className="mt-6 flex items-center gap-2 sm:gap-3">
         <div className="flex h-13 min-w-0 flex-1 items-center gap-2 rounded-2xl border bg-white pl-4 focus-within:border-primary focus-within:ring-3 focus-within:ring-primary/10 md:h-15">
@@ -261,7 +274,7 @@ export function DiscoverClient({ recipes }: { recipes: RecipePreview[] }) {
           className="h-11 rounded-xl border bg-white px-3 text-sm font-bold"
           aria-label="排序方式"
         >
-          {Object.entries(sortLabels).map(([v, label]) => (
+          {sorts.map(([v, label]) => (
             <option key={v} value={v}>
               {label}
             </option>

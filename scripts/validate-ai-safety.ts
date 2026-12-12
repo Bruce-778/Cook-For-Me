@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { allergyReply } from "../src/lib/ai/clarification";
 import { COOK_ASSISTANT_SYSTEM_PROMPT } from "../src/lib/ai/prompt";
 import {
   assessHealthRisk,
@@ -65,6 +66,46 @@ const choose = (message: string, past: string[] = []) =>
     },
     recipes,
   );
+assert.equal(allergyReply("虾"), "对虾过敏");
+assert.equal(allergyReply("是鸡蛋，牛奶"), "对鸡蛋、牛奶过敏");
+assert.equal(allergyReply("不知道"), "不知道");
+for (const message of ["我过敏，不吃辣", "我有食物过敏，想用鸡蛋", "有些食材我不耐受"]) {
+  const unresolved = choose(message);
+  assert.equal(unresolved.fallback.clarifyAllergy, true);
+  assert.deepEqual(unresolved.candidates, []);
+}
+for (const message of [
+  "我对虾子过敏，想吃白灼虾",
+  "海鲜过敏，想吃蒜蓉西兰花",
+  "吃虾会过敏，虾仁怎么做",
+  "对牛奶蛋白有点过敏，想吃双皮奶",
+  "只有番茄，可以做番茄炒蛋吗",
+]) {
+  assert.deepEqual(choose(message).candidates, [], message);
+}
+const clarified = choose("换一批", ["我过敏，不要辣", "虾子，鸡蛋"]);
+assert.ok(
+  clarified.candidates.length &&
+    clarified.candidates.every(
+      (r) => !r.allergens.includes("甲壳类") && !r.allergens.includes("蛋") && !r.spiceLevel,
+    ),
+);
+assert.ok(choose("没有过敏，想吃番茄炒蛋").candidates.length);
+assert.equal(choose("有没有鸡蛋和番茄的菜").candidates.length, 2);
+for (const message of ["家里有鸡翅但没有可乐", "只有鸡翅", "没买可乐，鸡翅怎么做"]) {
+  assert.deepEqual(
+    choose(message).candidates.map((r) => r.title),
+    ["香煎鸡翅"],
+  );
+}
+assert.deepEqual(
+  choose("只有鸡翅和可乐").candidates.map((r) => r.title),
+  ["可乐鸡翅"],
+);
+assert.deepEqual(
+  choose("有鸡蛋和西红柿，没买面条").candidates.map((r) => r.title),
+  ["番茄炒蛋"],
+);
 const time = choose("20 分钟、不辣、鸡肉");
 assert.deepEqual(time.candidates, []);
 assert.equal(time.fallback.nextMinutes, 30);

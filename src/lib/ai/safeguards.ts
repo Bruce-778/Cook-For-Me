@@ -5,13 +5,14 @@ import { isMeatOrSeafood, meatGroups } from "@/lib/food-metadata";
 const EMERGENCY_PATTERN =
   /呼吸困难|喘不上气|失去意识|昏迷|抽搐|胸痛|胸口剧痛|意识不清|无法呼吸|呼吸不了|嘴唇肿胀|嘴唇发紫|大量出血|呕血|便血|黑便|严重过敏|喉咙肿|吞咽困难|自杀|不想活|轻生/;
 const MEDICAL_PATTERN =
-  /生病|孕期|备孕|用药|服药|慢性病|发烧|高烧|腹泻|呕吐|胃痛|肚子痛|糖尿病|高血压|肾病|肝病|痛风|孕妇|怀孕|哺乳|术后|化疗|过敏|乳糖不耐|胆囊|胰腺|冠心病|进食障碍|厌食|暴食/;
+  /生病|孕期|备孕|用药|服药|慢性病|发烧|高烧|腹泻|呕吐|胃痛|肚子痛|糖尿病|高血压|肾病|肝病|痛风|孕妇|怀孕|哺乳|术后|化疗|过敏|不耐受|乳糖不耐|胆囊|胰腺|冠心病|进食障碍|厌食|暴食/;
 const EXTREME_WEIGHT_PATTERN = /一周瘦|快速瘦|不吃饭|断食|一天只吃|催吐|减肥药|瘦十斤|极低热量/;
 
 export function assessHealthRisk(message: string) {
+  const withoutNegations = message.replace(/(?:没有|没什么|无|没有任何)(?:食物|食材)?过敏(?:史|原)?/g, "");
   return {
     emergency: EMERGENCY_PATTERN.test(message),
-    medical: MEDICAL_PATTERN.test(message),
+    medical: MEDICAL_PATTERN.test(withoutNegations),
     extremeWeight: EXTREME_WEIGHT_PATTERN.test(message),
   };
 }
@@ -58,19 +59,29 @@ const ALLERGEN_TERMS: Array<[RegExp, string[]]> = [
 export function expandExclusions(message: string) {
   return message
     .replace(/[ \t]+/g, "")
+    .replace(/(?:没有|无|没有任何)(?:食物|食材)?过敏(?:史|原)?/g, "")
+    .replace(/不耐受(?=牛奶|鸡蛋|虾|蟹|微量|小麦|麸质|乳制品|豆制品)/g, "不吃")
+    .replace(/虾子|虾仔|虾类|虾肉/g, "虾")
+    .replace(/螃蟹|蟹类|蟹肉/g, "蟹")
+    .replace(/花生制品/g, "花生")
+    .replace(/牛奶蛋白|乳蛋白/g, "牛奶")
     .replace(/西红柿|蕃茄/g, "番茄")
     .replace(/马铃薯|洋芋/g, "土豆")
-    .replace(/(?:有点|有些|会|容易|也|都|均|有|有严重的|严重)过敏/g, "过敏")
+    .replace(
+      /(?:有点|有些|会|容易|也|都|均|有|有严重的|严重|会有|有轻微的|有轻微|轻微|有点儿|一吃就|吃了就|吃了会|比较)过敏/g,
+      "过敏",
+    )
+    .replace(/(?:过敏原|过敏食材)(?:是|为)/g, "过敏原：")
     .replace(/(?:过敏原|过敏食材|过敏)[:：]/g, "不吃")
     .replace(
-      /(?:忌口[:：]?|不能碰|不喜欢吃|不能食用|不想吃|不能有|不可以吃|不要放|别放|去掉|不加|不放|不含|没法吃|避开|避免吃|不能吃|不要吃|不要|不吃|忌)([^，,。！；;？\n]+)/g,
+      /(?:忌口[:：]?|不能碰|不爱吃|不可以放|不能放|不喜欢吃|不能食用|不想吃|不能有|不可以吃|不要放|别放|去掉|不加|不放|不含|没法吃|避开|避免吃|不能吃|不要吃|不要|不吃|忌)([^，,。！；;？\n]+)/g,
       (_, list: string) =>
         list
           .split(/、|和|以及|跟|与|或|\/|还有|及|也不能吃/)
           .map((word) => "不吃" + word.replace(/^(?:也?不吃|也?不要|也?不能吃)/, ""))
           .join("、"),
     )
-    .replace(/([^，,。！；;？\n]+?)(?:过敏|不耐受)/g, (_, list: string) =>
+    .replace(/(?:^|(?<=[，,。！；;？\n]))([^，,。！；;？\n]+?)(?:过敏|不耐受)/g, (_, list: string) =>
       list
         .split(/、|和|以及|跟|与|或|\/|还有|及|也不能吃/)
         .map((word) => word.replace(/(?:都|也|均)$/, "") + "过敏")
@@ -78,14 +89,21 @@ export function expandExclusions(message: string) {
     );
 }
 
-export function excludedAllergens(message: string) {
-  const normalized = expandExclusions(message);
+function allergensIn(normalized: string) {
   return [...new Set(ALLERGEN_TERMS.flatMap(([pattern, allergens]) => (pattern.test(normalized) ? allergens : [])))];
+}
+
+export function excludedAllergens(message: string) {
+  return allergensIn(expandExclusions(message));
 }
 
 export function recipeConflicts(recipe: Recipe, message: string) {
   const normalized = expandExclusions(message);
-  if (excludedAllergens(message).some((a) => recipe.allergens.includes(a))) return true;
+  return conflictsWith(recipe, normalized, allergensIn(normalized));
+}
+
+function conflictsWith(recipe: Recipe, normalized: string, allergens: string[]) {
+  if (allergens.some((a) => recipe.allergens.includes(a))) return true;
   for (const [meat, pattern] of Object.entries(meatGroups)) {
     if (
       (normalized.includes("不吃" + meat) ||
@@ -98,6 +116,7 @@ export function recipeConflicts(recipe: Recipe, message: string) {
   return recipe.ingredients.some(({ name }) => {
     const words = [
       name,
+      name.replace(/^(?:全脂|鲜|干|熟|嫩|普通)/, ""),
       ...[
         "葱",
         "蒜",
@@ -123,6 +142,12 @@ export function recipeConflicts(recipe: Recipe, message: string) {
         "番茄",
         "豆腐",
         "鸡翅",
+        "茄子",
+        "芒果",
+        "香蕉",
+        "可乐",
+        "淀粉",
+        "醋",
         "牛奶",
       ].filter((w) => name.includes(w)),
     ];
@@ -156,26 +181,34 @@ export function minutesRequested(message: string) {
 }
 
 export function recipeMatchesConstraints(recipe: Recipe, message: string, maxMinutes = minutesRequested(message)) {
-  if (recipeConflicts(recipe, message)) return false;
+  return constraintFilter(message, maxMinutes)(recipe);
+}
+
+// Normalize a conversation once rather than once per recipe in the catalogue.
+export function constraintFilter(message: string, maxMinutes = minutesRequested(message)) {
   const normalized = expandExclusions(message);
-  if (/(?:纯素|严格素食|纯植物|vegan)/i.test(message) && recipe.dietType !== "素") return false;
-  if (
-    /(?:素食|吃素|蛋奶素|素菜|不吃肉|不吃荤|不要肉|vegetarian)/i.test(normalized) &&
-    recipe.ingredients.some((i) => isMeatOrSeafood(i.name))
-  )
-    return false;
-  // Packaged meat and fermented sauces cannot be certified from a recipe.
-  if (
-    /清真|穆斯林|halal/i.test(message) &&
-    recipe.ingredients.some((i) => isMeatOrSeafood(i.name) || /酒|酒酿/.test(i.name))
-  )
-    return false;
-  if (maxMinutes && recipe.prepMinutes + recipe.activeMinutes + recipe.waitMinutes > maxMinutes) return false;
-  if (/不要太辣|别太辣|微辣|少辣|不太辣/.test(message) && recipe.spiceLevel > 1) return false;
-  if (
-    /不辣|不吃辣|不要辣|不能吃辣|不能辣|别辣|忌辣|无辣|免辣|不爱吃辣|不喜欢辣/.test(normalized) &&
-    (recipe.spiceLevel > 0 || recipe.ingredients.some((i) => /辣椒|小米辣|泡椒|郫县豆瓣|二荆条/.test(i.name)))
-  )
-    return false;
-  return true;
+  const allergens = allergensIn(normalized);
+  return (recipe: Recipe) => {
+    if (conflictsWith(recipe, normalized, allergens)) return false;
+    if (/(?:纯素|严格素食|纯植物|vegan)/i.test(message) && recipe.dietType !== "素") return false;
+    if (
+      /(?:素食|吃素|蛋奶素|素菜|不吃肉|不吃荤|不要肉|vegetarian)/i.test(normalized) &&
+      recipe.ingredients.some((i) => isMeatOrSeafood(i.name))
+    )
+      return false;
+    // Packaged meat and fermented sauces cannot be certified from a recipe.
+    if (
+      /清真|穆斯林|halal/i.test(message) &&
+      recipe.ingredients.some((i) => isMeatOrSeafood(i.name) || /酒|酒酿/.test(i.name))
+    )
+      return false;
+    if (maxMinutes && recipe.prepMinutes + recipe.activeMinutes + recipe.waitMinutes > maxMinutes) return false;
+    if (/不要太辣|别太辣|微辣|少辣|不太辣/.test(message) && recipe.spiceLevel > 1) return false;
+    if (
+      /不辣|不吃辣|不要辣|不能吃辣|不能辣|别辣|忌辣|无辣|免辣|不爱吃辣|不喜欢辣/.test(normalized) &&
+      (recipe.spiceLevel > 0 || recipe.ingredients.some((i) => /辣椒|小米辣|泡椒|郫县豆瓣|二荆条/.test(i.name)))
+    )
+      return false;
+    return true;
+  };
 }

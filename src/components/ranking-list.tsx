@@ -1,141 +1,82 @@
 import Link from "next/link";
-import { ChefHat, Clock3, Crown, Heart, Medal, Sparkles } from "lucide-react";
 import { FavoriteButton } from "@/components/favorite-button";
-import { Recipe, totalMinutes } from "@/lib/recipes";
-import { cn } from "@/lib/utils";
+import { type RecipePreview, shoppingIngredients, totalMinutes } from "@/lib/recipe-search";
+import { charts, type Chart } from "@/lib/recipe-charts";
 import { DifficultyStars } from "@/components/difficulty-stars";
 
-const podiumStyles = [
-  {
-    label: "近 7 天第一",
-    badge: "金锅铲",
-    surface: "bg-[#fff0d5]",
-    accent: "bg-[#f3c75b] text-[#51370b]",
-    ring: "ring-[#e9b63f]/45",
-  },
-  {
-    label: "近 7 天第二",
-    badge: "银汤勺",
-    surface: "bg-[#f2f1ed]",
-    accent: "bg-[#d8d7d2] text-[#4f4a43]",
-    ring: "ring-[#b8b5ae]/40",
-  },
-  {
-    label: "近 7 天第三",
-    badge: "铜饭勺",
-    surface: "bg-[#f7e5d8]",
-    accent: "bg-[#995026] text-white",
-    ring: "ring-[#bd7147]/35",
-  },
-] as const;
+const topColors = ["bg-[#ffe2a6] text-[#7f3e0c]", "bg-[#e7e9ee] text-[#485264]", "bg-[#f7ded0] text-[#954321]"];
 
-function RankBadge({ rank, compact = false }: { rank: number; compact?: boolean }) {
-  if (rank > 3) {
-    return (
-      <span className={cn("grid shrink-0 place-items-center rounded-full bg-muted font-black text-muted-foreground", compact ? "size-10 text-sm" : "size-12 text-base")}>
-        {rank}
-      </span>
-    );
-  }
-
-  const style = podiumStyles[rank - 1];
+function Metric({ recipe, chart }: { recipe: RecipePreview; chart: Chart }) {
+  const minutes = totalMinutes(recipe);
   return (
-    <span
-      className={cn(
-        "relative grid shrink-0 place-items-center rounded-full ring-4",
-        style.accent,
-        style.ring,
-        compact ? "size-11" : "size-14",
+    <span className="flex shrink-0 flex-col items-end gap-1 tabular-nums">
+      {chart === "easy" ? (
+        <DifficultyStars difficulty={recipe.difficulty} className="[&_svg]:size-3 sm:[&_svg]:size-4" />
+      ) : (
+        <span className="text-sm font-bold text-primary">
+          <strong className="text-lg font-black sm:text-xl">
+            {chart === "time" ? minutes : chart === "few" ? shoppingIngredients(recipe).length : recipe.weeklyLikes}
+          </strong>
+          {chart === "time" ? " 分钟" : chart === "few" ? " 样" : " 人喜欢"}
+        </span>
       )}
-      aria-label={`第 ${rank} 名，${style.badge}`}
-      title={style.badge}
-    >
-      {rank === 1 ? <Crown className={compact ? "size-5" : "size-6"} /> : <Medal className={compact ? "size-5" : "size-6"} />}
-      <span className="sr-only">第 {rank} 名</span>
+      <span className="text-xs text-muted-foreground sm:text-sm">
+        {chart === "time" ? recipe.stepCount + " 步" : minutes + " 分钟"}
+      </span>
     </span>
   );
 }
 
-function PodiumCard({ recipe, rank }: { recipe: Recipe; rank: number }) {
-  const style = podiumStyles[rank - 1];
-
+export function RankingList({ recipes, chart }: { recipes: RecipePreview[]; chart: Chart }) {
+  const query = new URLSearchParams({ from: "/ranking?by=" + chart });
   return (
-    <article
-      className={cn(
-        "group relative overflow-hidden rounded-[28px] border border-white/80 card-shadow",
-        style.surface,
-        rank === 1 && "md:col-span-2 lg:col-span-1",
-      )}
+    <ol
+      aria-label={charts[chart].label}
+      className="divide-y divide-border/70 rounded-[24px] border bg-white card-shadow"
     >
-      <div className="flex items-center justify-between gap-4 p-5 pb-0 md:p-6 md:pb-0">
-        <div className="flex items-center gap-2 rounded-full bg-[#fffdf8]/92 px-3 py-2">
-          <RankBadge rank={rank} compact />
-          <div>
-            <p className="text-[11px] font-bold text-muted-foreground">{style.label}</p>
-            <p className="text-sm font-black">{style.badge}</p>
-          </div>
-        </div>
-        <p className="text-sm font-bold text-primary">近 7 天 {recipe.weeklyLikes} 人喜欢</p>
-      </div>
-      <div className="relative p-5 md:p-6">
-        <FavoriteButton slug={recipe.slug} name={recipe.title} className="absolute top-2 right-5 size-11" />
-        <Link href={`/recipes/${recipe.slug}?from=/ranking`} className="block pr-10">
-          <h2 className={cn("font-black tracking-tight", rank === 1 ? "text-2xl md:text-3xl" : "text-xl md:text-2xl")}>{recipe.title}</h2>
-          <div className="mt-3 flex flex-wrap gap-1.5" aria-label={`${recipe.title}特点`}>
-            {recipe.featureTags.map((tag) => <span key={tag} className="rounded-full bg-white/65 px-2.5 py-1 text-xs font-bold text-[#8f472d]">{tag}</span>)}
-          </div>
-        </Link>
-        <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-xs font-semibold text-muted-foreground">
-          <span className="flex items-center gap-1.5"><Clock3 className="size-4 text-primary" />{totalMinutes(recipe)} 分钟</span>
-          <DifficultyStars difficulty={recipe.difficulty} />
-          <span className="flex items-center gap-1.5"><Heart className="size-4 text-primary" />累计 {recipe.likes}</span>
-        </div>
-      </div>
-    </article>
-  );
-}
-
-export function RankingList({ recipes }: { recipes: Recipe[] }) {
-  const topThree = recipes.slice(0, 3);
-  const rest = recipes.slice(3, 10);
-
-  return (
-    <>
-      <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-5">
-        {topThree.map((recipe, index) => <PodiumCard key={recipe.slug} recipe={recipe} rank={index + 1} />)}
-      </div>
-
-      {rest.length > 0 && (
-        <section className="mt-12 md:mt-16" aria-labelledby="weekly-list-heading">
-          <div className="flex items-end justify-between gap-4">
-            <div>
-              <p className="flex items-center gap-1.5 text-sm font-bold text-accent-foreground"><ChefHat className="size-4" />也很受欢迎</p>
-              <h2 id="weekly-list-heading" className="mt-1 text-2xl font-black tracking-tight md:text-3xl">近 7 天 Top 10</h2>
-            </div>
-            <span className="hidden items-center gap-1.5 rounded-full bg-card px-4 py-2 text-xs font-bold text-muted-foreground shadow-sm sm:flex"><Sparkles className="size-3.5 text-primary" />滚动排行</span>
-          </div>
-
-          <ol className="mt-6 grid gap-3 lg:grid-cols-2 lg:gap-4">
-            {rest.map((recipe, index) => {
-              const rank = index + 4;
-              return (
-                <li key={recipe.slug} className="group flex items-center gap-3 rounded-[22px] border bg-card p-3 card-shadow transition hover:-translate-y-0.5 hover:border-primary/25 sm:gap-4 sm:p-4">
-                  <RankBadge rank={rank} compact />
-                  <Link href={`/recipes/${recipe.slug}?from=/ranking`} className="min-w-0 flex-1 py-1">
-                    <h3 className="truncate text-base font-black sm:text-lg">{recipe.title}</h3>
-                    <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span>{totalMinutes(recipe)} 分钟</span>
-                      <DifficultyStars difficulty={recipe.difficulty} />
-                    </p>
-                    <p className="mt-2 text-xs font-bold text-primary sm:text-sm">近 7 天 {recipe.weeklyLikes} 人喜欢 <span className="font-medium text-muted-foreground">· 累计 {recipe.likes}</span></p>
-                  </Link>
-                  <FavoriteButton slug={recipe.slug} name={recipe.title} className="size-10 shrink-0 border-0 bg-transparent shadow-none" />
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-      )}
-    </>
+      {recipes.map((recipe, index) => {
+        const foods = chart === "few" ? shoppingIngredients(recipe) : recipe.foods;
+        return (
+          <li
+            key={recipe.slug}
+            className="flex items-center gap-1 pr-1 first:rounded-t-[24px] last:rounded-b-[24px] hover:bg-secondary/25 sm:gap-4 sm:pr-4"
+          >
+            <Link
+              href={"/recipes/" + recipe.slug + "?" + query}
+              prefetch={false}
+              className="group flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl py-4 pl-3 sm:gap-5 sm:py-5 sm:pl-6"
+            >
+              <span
+                aria-hidden
+                className={
+                  "grid size-7 shrink-0 place-items-center rounded-xl text-sm font-black tabular-nums sm:size-9 sm:text-base " +
+                  (topColors[index] ?? "text-muted-foreground")
+                }
+              >
+                {index + 1}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="sr-only">第 {index + 1} 名，</span>
+                <span className="block text-base leading-snug font-black group-hover:text-primary sm:text-lg">
+                  {recipe.title}
+                </span>
+                <span
+                  className="mt-1 block truncate text-[13px] text-muted-foreground sm:text-sm"
+                  title={foods.join("、")}
+                >
+                  {foods.slice(0, 4).join(" · ")}
+                </span>
+              </span>
+              <Metric recipe={recipe} chart={chart} />
+            </Link>
+            <FavoriteButton
+              slug={recipe.slug}
+              name={recipe.title}
+              className="shrink-0 border-none bg-transparent hover:bg-secondary"
+            />
+          </li>
+        );
+      })}
+    </ol>
   );
 }
