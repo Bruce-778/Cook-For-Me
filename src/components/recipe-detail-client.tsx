@@ -66,7 +66,7 @@ function IngredientChecklist({ recipe, servings }: { recipe: Recipe; servings: n
     setCopyText("");
   }
   async function copy() {
-    const list = ingredients.filter((i) => !checked.has(i.name)).map((i) => i.name + " " + i.label);
+    const list = ingredients.filter((i) => !checked.has(i.name)).map((i) => i.name + " " + i.listLabel);
     const text = [recipe.title + " · " + servings + " 人份 · 还需准备", ...list].join("\n");
     try {
       await navigator.clipboard.writeText(text);

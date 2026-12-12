@@ -22,18 +22,41 @@ function replaceWeights(text: string, ratio: number) {
   );
 }
 
+// Keep the exact quantity for calculations; give the cook something they
+// can break off or cut, rather than asking them to measure 0.33 of a pod.
+function pieces(amount: number) {
+  const whole = Math.floor(amount);
+  const part = amount - whole;
+  for (const n of [2, 3, 4, 5]) {
+    const count = Math.round(part * n);
+    if (count > 0 && Math.abs(part * n - count) < 1e-8) {
+      if (n === 2) return whole ? whole + " 个半" : "半个";
+      return (whole ? whole + " 又 " : "") + count + "/" + n + " 个";
+    }
+  }
+  return formatAmount(amount) + "个";
+}
+
 export function portionLabel(item: Ingredient, amount: number) {
   if (item.name === "鸡蛋" && item.unit === "个" && !Number.isInteger(amount)) {
     return "蛋液约 " + Math.round(amount * 50) + "g";
   }
+  if (item.unit === "个") return pieces(amount);
   return formatAmount(amount) + item.unit;
 }
 
 export function scaledIngredient(recipe: Recipe, ingredient: Ingredient, servings: number) {
   const amount = amountFor(recipe, ingredient.name, ingredient.amount, servings);
   let note = ingredient.note || "";
+  let listLabel: string | undefined;
   if (ingredient.unit === "个" && ingredient.name === "鸡蛋" && !Number.isInteger(amount)) {
     note = "备 " + Math.ceil(amount) + " 个，打散后称取";
+    listLabel = note + "约 " + Math.round(amount * 50) + "g 蛋液";
+  } else if (ingredient.unit === "g" && /^(鸡)?蛋清$/.test(ingredient.name)) {
+    note = "约需 " + Math.ceil(amount / 30) + " 个鸡蛋，分离蛋清后称取";
+    listLabel = note + " " + formatAmount(amount) + "g";
+  } else if (ingredient.name === "八角" && !Number.isInteger(amount)) {
+    note = "按比例掰开取用";
   } else if (servings !== recipe.servings) {
     const ratio = servings / recipe.servings;
     note = /茶匙|汤匙/.test(note)
@@ -43,7 +66,8 @@ export function scaledIngredient(recipe: Recipe, ingredient: Ingredient, serving
           (_, count, unit) => "约 " + Math.max(1, Math.round(Number(count) * ratio)) + " " + unit,
         );
   }
-  return { label: portionLabel(ingredient, amount), note };
+  const label = portionLabel(ingredient, amount);
+  return { label, note, listLabel: listLabel ?? label };
 }
 
 // Round the running total, then take the difference. When two portions are

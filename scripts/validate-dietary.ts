@@ -117,6 +117,7 @@ for (const r of recipes) {
         );
       }
       assert.doesNotMatch(scaledIngredient(r, i, servings).label, /^0(?:ml|g|个)|NaN|Infinity/);
+      if (i.unit === "个") assert.doesNotMatch(scaledIngredient(r, i, servings).label, /\d\.\d+个/);
     }
     for (const step of r.steps) assert.doesNotMatch(stepText(r, step, servings), /NaN|Infinity|undefined/);
   }
@@ -128,4 +129,35 @@ assert.match(stepText(eggs, eggs.steps[0], 4), /2cm.+1g 和清水 20ml/);
 assert.match(stepText(recipe("homemade-dumplings"), recipe("homemade-dumplings").steps[1], 2), /18g/);
 assert.equal(amountFor(recipe("guo-bao-rou"), "食用油", 1200, 8), 1200);
 assert.match(scaledIngredient(eggs, eggs.ingredients[1], 1).label, /75g/);
+assert.equal(scaledIngredient(eggs, eggs.ingredients[1], 1).listLabel, "备 2 个，打散后称取约 75g 蛋液");
+assert.equal(scaledIngredient(eggs, eggs.ingredients[1], 2).listLabel, "3个");
+function serving(slug: string, name: string, servings: number) {
+  const r = recipe(slug);
+  const item = r.ingredients.find((i) => i.name === name);
+  assert.ok(item);
+  return scaledIngredient(r, item, servings);
+}
+assert.equal(serving("xinjiang-big-plate-chicken", "八角", 1).label, "1/3 个");
+assert.equal(serving("potato-beef", "八角", 3).label, "1 又 1/5 个");
+assert.equal(serving("preserved-egg-pork-porridge", "皮蛋", 1).label, "半个");
+assert.equal(serving("preserved-egg-pork-porridge", "皮蛋", 3).label, "1 个半");
+const congee = recipe("preserved-egg-pork-porridge");
+assert.deepEqual(
+  congee.steps
+    .flatMap((s) => stepIngredientLabels(congee, s, 1))
+    .filter((i) => i.name === "皮蛋")
+    .map((i) => i.amount),
+  ["1/4 个", "1/4 个"],
+);
+assert.equal(serving("sichuan-boiled-pork", "鸡蛋清", 1).listLabel, "约需 1 个鸡蛋，分离蛋清后称取 7.5g");
+assert.match(serving("double-skin-milk", "蛋清", 3).listLabel, /3 个鸡蛋.*67.5g/);
+for (const [slug, name, cut] of [
+  ["pepper-pork", "猪里脊", "3mm"],
+  ["hand-torn-cabbage", "包菜", "4cm"],
+  ["tomato-zucchini", "西葫芦", "3mm"],
+]) {
+  const r = recipe(slug);
+  assert.ok(serving(slug, name, 1).note.includes(cut));
+  assert.ok(r.steps.some((s) => s.ingredients.includes(name) && s.text.includes(cut)));
+}
 console.log(`✓ 忌口、过敏原、荤素、换菜边界及 ${Object.keys(dedicatedSteps).length} 道独立配方回归检查通过。`);
